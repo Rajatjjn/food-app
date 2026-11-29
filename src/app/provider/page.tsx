@@ -23,6 +23,8 @@ import {
   Edit3,
   Building2,
   Navigation,
+  ShoppingBag,
+  Repeat,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/formatters";
 import { evaluateMenuFreshness } from "@/lib/time";
@@ -33,6 +35,8 @@ export default function ProviderOverviewPage() {
   const [menus, setMenus] = useState<any[]>([]);
   const [trials, setTrials] = useState<any[]>([]);
   const [enquiries, setEnquiries] = useState<any[]>([]);
+  const [orders, setOrders] = useState<any[]>([]);
+  const [subscriptions, setSubscriptions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionMessage, setActionMessage] = useState("");
 
@@ -125,6 +129,24 @@ export default function ProviderOverviewPage() {
       const enqRes = await fetch("/api/enquiries");
       const enqData = await enqRes.json();
       setEnquiries(enqData.enquiries || []);
+
+      // Fetch customer orders
+      try {
+        const ordersRes = await fetch("/api/orders");
+        const ordersData = await ordersRes.json();
+        setOrders(ordersData.orders || []);
+      } catch (e) {
+        console.error("Error fetching orders:", e);
+      }
+
+      // Fetch subscriptions
+      try {
+        const subsRes = await fetch("/api/subscriptions");
+        const subsData = await subsRes.json();
+        setSubscriptions(subsData.subscriptions || []);
+      } catch (e) {
+        console.error("Error fetching subscriptions:", e);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -227,6 +249,8 @@ export default function ProviderOverviewPage() {
   const todayDinner = menus.find((m) => m.date === today && m.mealType === "DINNER");
   const pendingTrials = trials.filter((t) => t.status === "PENDING");
   const pendingEnquiries = enquiries.filter((e) => e.status === "PENDING");
+  const activeOrders = orders.filter((o) => o.status === "CONFIRMED" || o.status === "PREPARING" || o.status === "OUT_FOR_DELIVERY");
+  const activeSubs = subscriptions.filter((s) => s.status === "ACTIVE");
 
   const currentAvailableAreas = locationDirectory.cities[locationForm.city] || [];
 
@@ -292,53 +316,81 @@ export default function ProviderOverviewPage() {
       )}
 
       {/* Metrics Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         <Link
-          href="/provider/trials"
-          className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs hover:border-brand-400 transition-colors"
+          href="/provider/orders"
+          className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs hover:border-brand-500 hover:shadow-card transition-all"
         >
           <div className="flex items-center justify-between text-xs text-stone-400 font-semibold mb-2">
-            <span>Pending Trials</span>
-            <Sparkles className="w-4 h-4 text-brand-600" />
+            <span>Customer Orders</span>
+            <ShoppingBag className="w-4 h-4 text-brand-600" />
+          </div>
+          <div className="text-2xl font-black text-stone-900">{orders.length}</div>
+          <span className="text-[11px] text-brand-700 font-semibold block mt-1">
+            {activeOrders.length} active right now
+          </span>
+        </Link>
+
+        <Link
+          href="/provider/subscriptions"
+          className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs hover:border-brand-500 hover:shadow-card transition-all"
+        >
+          <div className="flex items-center justify-between text-xs text-stone-400 font-semibold mb-2">
+            <span>Meal Subscriptions</span>
+            <Repeat className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="text-2xl font-black text-stone-900">{subscriptions.length}</div>
+          <span className="text-[11px] text-emerald-700 font-semibold block mt-1">
+            {activeSubs.length} active subscribers
+          </span>
+        </Link>
+
+        <Link
+          href="/provider/trials"
+          className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs hover:border-brand-500 hover:shadow-card transition-all"
+        >
+          <div className="flex items-center justify-between text-xs text-stone-400 font-semibold mb-2">
+            <span>Trial Requests</span>
+            <Sparkles className="w-4 h-4 text-amber-600" />
           </div>
           <div className="text-2xl font-black text-stone-900">{pendingTrials.length}</div>
-          <span className="text-[11px] text-stone-500 block mt-1">Requires your acceptance</span>
+          <span className="text-[11px] text-stone-500 block mt-1">Pending approval</span>
         </Link>
 
         <Link
           href="/provider/enquiries"
-          className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs hover:border-brand-400 transition-colors"
+          className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs hover:border-brand-500 hover:shadow-card transition-all"
         >
           <div className="flex items-center justify-between text-xs text-stone-400 font-semibold mb-2">
-            <span>New Enquiries</span>
-            <MessageSquare className="w-4 h-4 text-emerald-600" />
+            <span>Enquiries</span>
+            <MessageSquare className="w-4 h-4 text-blue-600" />
           </div>
           <div className="text-2xl font-black text-stone-900">{pendingEnquiries.length}</div>
-          <span className="text-[11px] text-stone-500 block mt-1">From potential monthly subscribers</span>
+          <span className="text-[11px] text-stone-500 block mt-1">Prospective leads</span>
         </Link>
 
         <Link
           href="/provider/menus"
-          className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs hover:border-brand-400 transition-colors"
+          className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs hover:border-brand-500 hover:shadow-card transition-all"
         >
           <div className="flex items-center justify-between text-xs text-stone-400 font-semibold mb-2">
-            <span>Total Menus</span>
-            <Utensils className="w-4 h-4 text-amber-600" />
+            <span>Daily Menus</span>
+            <Utensils className="w-4 h-4 text-stone-600" />
           </div>
           <div className="text-2xl font-black text-stone-900">{menus.length}</div>
-          <span className="text-[11px] text-stone-500 block mt-1">Across all dates</span>
+          <span className="text-[11px] text-stone-500 block mt-1">Published & scheduled</span>
         </Link>
 
         <Link
           href="/provider/plans"
-          className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs hover:border-brand-400 transition-colors"
+          className="p-5 rounded-2xl bg-white border border-stone-200 shadow-xs hover:border-brand-500 hover:shadow-card transition-all"
         >
           <div className="flex items-center justify-between text-xs text-stone-400 font-semibold mb-2">
-            <span>Meal Plans</span>
+            <span>Pricing Plans</span>
             <Calendar className="w-4 h-4 text-purple-600" />
           </div>
           <div className="text-2xl font-black text-stone-900">Manage</div>
-          <span className="text-[11px] text-stone-500 block mt-1">Weekly & monthly pricing</span>
+          <span className="text-[11px] text-stone-500 block mt-1">Weekly & monthly</span>
         </Link>
       </div>
 

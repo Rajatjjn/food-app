@@ -10,45 +10,93 @@ export async function GET() {
     const todayDate = getBusinessDateString(0);
 
     const [
+      totalUsers,
+      totalCustomers,
       totalProviders,
       pendingProviders,
       approvedProviders,
-      totalCustomers,
+      suspendedProviders,
+      rejectedProviders,
       todayPublishedMenus,
+      totalOrders,
+      activeSubscriptions,
+      cancelledOrders,
+      ordersAgg,
       totalTrialRequests,
       pendingTrialRequests,
       totalEnquiries,
       totalReviews,
+      openSupportTickets,
       recentAuditLogs,
+      cityProvidersRaw,
+      recentOrders,
     ] = await Promise.all([
+      prisma.user.count(),
+      prisma.user.count({ where: { role: "CUSTOMER" } }),
       prisma.providerProfile.count(),
       prisma.providerProfile.count({ where: { status: "PENDING" } }),
       prisma.providerProfile.count({ where: { status: "APPROVED" } }),
-      prisma.user.count({ where: { role: "CUSTOMER" } }),
+      prisma.providerProfile.count({ where: { status: "SUSPENDED" } }),
+      prisma.providerProfile.count({ where: { status: "REJECTED" } }),
       prisma.menu.count({ where: { date: todayDate, status: "PUBLISHED" } }),
+      prisma.order.count(),
+      prisma.mealSubscription.count({ where: { status: "ACTIVE" } }),
+      prisma.order.count({ where: { status: "CANCELLED" } }),
+      prisma.order.aggregate({
+        _sum: { totalAmountMinor: true },
+      }),
       prisma.trialRequest.count(),
       prisma.trialRequest.count({ where: { status: "PENDING" } }),
       prisma.enquiry.count(),
       prisma.review.count({ where: { status: "PUBLISHED" } }),
+      prisma.supportTicket.count({ where: { status: "OPEN" } }),
       prisma.auditLog.findMany({
-        take: 10,
+        take: 15,
         orderBy: { createdAt: "desc" },
         include: { user: { select: { name: true, email: true } } },
       }),
+      prisma.providerProfile.groupBy({
+        by: ["city"],
+        _count: { id: true },
+      }),
+      prisma.order.findMany({
+        take: 5,
+        orderBy: { createdAt: "desc" },
+        include: {
+          provider: { select: { businessName: true, city: true } },
+        },
+      }),
     ]);
+
+    const totalRevenueMinor = ordersAgg._sum.totalAmountMinor || 0;
+
+    const cityDistribution = cityProvidersRaw.map((item) => ({
+      city: item.city,
+      providersCount: item._count.id,
+    }));
 
     return NextResponse.json({
       stats: {
+        totalUsers,
+        totalCustomers,
         totalProviders,
         pendingProviders,
         approvedProviders,
-        totalCustomers,
+        suspendedProviders,
+        rejectedProviders,
         todayPublishedMenus,
+        totalOrders,
+        activeSubscriptions,
+        cancelledOrders,
+        totalRevenueMinor,
         totalTrialRequests,
         pendingTrialRequests,
         totalEnquiries,
         totalReviews,
+        openSupportTickets,
       },
+      cityDistribution,
+      recentOrders,
       recentAuditLogs,
       todayDate,
     });
@@ -56,6 +104,7 @@ export async function GET() {
     if (error.message === "UNAUTHORIZED" || error.message === "FORBIDDEN") {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
+    console.error("Admin stats error:", error);
     return NextResponse.json({ error: "Failed to fetch platform metrics" }, { status: 500 });
   }
 }

@@ -2,7 +2,20 @@ import { describe, it, expect } from "vitest";
 import { evaluateMenuFreshness, getBusinessDateString } from "../src/lib/time";
 import { formatCurrency, formatDietaryTags } from "../src/lib/formatters";
 import { buildWhatsAppLink } from "../src/lib/whatsapp";
-import { menuSchema, trialRequestSchema, loginSchema } from "../src/lib/validations";
+import {
+  menuSchema,
+  trialRequestSchema,
+  loginSchema,
+  orderCreateSchema,
+  subscriptionCreateSchema,
+} from "../src/lib/validations";
+import {
+  getAllCities,
+  getStateForCity,
+  getLocalitiesForCity,
+  getCitiesByState,
+  INDIAN_STATES_AND_UTS,
+} from "../src/lib/india-locations";
 
 describe("Menu Freshness & Availability Engine", () => {
   const today = getBusinessDateString(0);
@@ -125,9 +138,130 @@ describe("Validation Schemas", () => {
     expect(parsed.success).toBe(true);
   });
 
+  it("validates all meal types including breakfast, lunch, snacks, and dinner", () => {
+    for (const mealType of ["BREAKFAST", "LUNCH", "SNACKS", "DINNER"] as const) {
+      const menu = {
+        date: "2026-10-24",
+        mealType,
+        title: `${mealType} Special Thali`,
+        priceMinor: 11000,
+        availableQuantity: 20,
+        status: "PUBLISHED" as const,
+        items: [{ name: "Main Dish", category: "MAIN", isVegetarian: true, isAvailable: true }],
+      };
+      const parsed = menuSchema.safeParse(menu);
+      expect(parsed.success).toBe(true);
+    }
+  });
+
+  it("validates direct customer order creation payload", () => {
+    const validOrder = {
+      providerId: "123e4567-e89b-12d3-a456-426614174000",
+      customerName: "Rahul Sharma",
+      contactPhone: "9823411223",
+      deliveryDate: "2026-10-24",
+      mealType: "LUNCH" as const,
+      deliveryMethod: "DIRECT_DELIVERY" as const,
+      deliveryLocality: "Kothrud",
+      deliveryAddress: "Flat 402, Rohan Residency, Kothrud",
+      dietaryPreference: "LESS_SPICY",
+      quantity: 1,
+      items: [
+        { name: "Paneer Butter Masala", quantity: 1, priceMinor: 5000 },
+        { name: "4 Whole Wheat Phulkas", quantity: 1, priceMinor: 2500 },
+      ],
+    };
+
+    const parsed = orderCreateSchema.safeParse(validOrder);
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects order creation without required items or address", () => {
+    const invalidOrder = {
+      providerId: "123e4567-e89b-12d3-a456-426614174000",
+      customerName: "R",
+      contactPhone: "123",
+      deliveryDate: "2026-10-24",
+      deliveryAddress: "abc",
+      deliveryLocality: "",
+      items: [],
+    };
+
+    const parsed = orderCreateSchema.safeParse(invalidOrder);
+    expect(parsed.success).toBe(false);
+  });
+
+  it("validates meal subscription creation payload", () => {
+    const validSub = {
+      providerId: "123e4567-e89b-12d3-a456-426614174000",
+      mealPlanId: "123e4567-e89b-12d3-a456-426614174001",
+      startDate: "2026-10-24",
+      mealType: "LUNCH" as const,
+      deliveryAddress: "Flat 402, Rohan Residency, Kothrud",
+      deliveryLocality: "Kothrud",
+      customerName: "Rahul Sharma",
+      customerPhone: "9823411223",
+    };
+
+    const parsed = subscriptionCreateSchema.safeParse(validSub);
+    expect(parsed.success).toBe(true);
+  });
+
   it("rejects invalid email on login", () => {
     const invalidLogin = { email: "not-an-email", password: "123" };
     const parsed = loginSchema.safeParse(invalidLogin);
     expect(parsed.success).toBe(false);
+  });
+});
+
+describe("India-Wide Location Database & Resolution Engine", () => {
+  it("covers all 36 Indian States and Union Territories", () => {
+    expect(INDIAN_STATES_AND_UTS.length).toBe(36);
+    expect(INDIAN_STATES_AND_UTS).toContain("Gujarat");
+    expect(INDIAN_STATES_AND_UTS).toContain("Maharashtra");
+    expect(INDIAN_STATES_AND_UTS).toContain("Karnataka");
+    expect(INDIAN_STATES_AND_UTS).toContain("Delhi");
+    expect(INDIAN_STATES_AND_UTS).toContain("Tamil Nadu");
+  });
+
+  it("returns major cities across India", () => {
+    const cities = getAllCities();
+    expect(cities).toContain("Surat");
+    expect(cities).toContain("Pune");
+    expect(cities).toContain("Bengaluru");
+    expect(cities).toContain("Mumbai");
+    expect(cities).toContain("Ahmedabad");
+    expect(cities).toContain("Jaipur");
+    expect(cities).toContain("Hyderabad");
+  });
+
+  it("accurately resolves state for selected city", () => {
+    expect(getStateForCity("Surat")).toBe("Gujarat");
+    expect(getStateForCity("Pune")).toBe("Maharashtra");
+    expect(getStateForCity("Bengaluru")).toBe("Karnataka");
+    expect(getStateForCity("Jaipur")).toBe("Rajasthan");
+    expect(getStateForCity("Unknown City")).toBe("India");
+  });
+
+  it("accurately returns localities and pincodes for Surat", () => {
+    const suratAreas = getLocalitiesForCity("Surat");
+    expect(suratAreas.length).toBeGreaterThan(0);
+    const localityNames = suratAreas.map((a) => a.locality);
+    expect(localityNames).toContain("Vesu");
+    expect(localityNames).toContain("Adajan");
+    expect(localityNames).toContain("City Light");
+    expect(suratAreas.find((a) => a.locality === "Vesu")?.pincode).toBe("395007");
+  });
+
+  it("accurately filters cities by state", () => {
+    const gujaratCities = getCitiesByState("Gujarat");
+    expect(gujaratCities).toContain("Surat");
+    expect(gujaratCities).toContain("Ahmedabad");
+    expect(gujaratCities).toContain("Vadodara");
+
+    const maharashtraCities = getCitiesByState("Maharashtra");
+    expect(maharashtraCities).toContain("Pune");
+    expect(maharashtraCities).toContain("Mumbai");
+    expect(maharashtraCities).toContain("Nagpur");
   });
 });

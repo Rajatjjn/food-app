@@ -25,6 +25,9 @@ import { evaluateMenuFreshness, formatFriendlyDate } from "@/lib/time";
 import { buildWhatsAppLink } from "@/lib/whatsapp";
 import { TrialModal } from "@/components/trial-modal";
 import { EnquiryModal } from "@/components/enquiry-modal";
+import { MealOrderModal } from "@/components/meal-order-modal";
+import { PlanSubscriptionModal } from "@/components/plan-subscription-modal";
+import { ShoppingBag } from "lucide-react";
 
 export default function ProviderDetailPage() {
   const params = useParams();
@@ -39,12 +42,26 @@ export default function ProviderDetailPage() {
   // Modals state
   const [isTrialModalOpen, setIsTrialModalOpen] = useState(false);
   const [isEnquiryModalOpen, setIsEnquiryModalOpen] = useState(false);
+  const [selectedMenuForOrder, setSelectedMenuForOrder] = useState<any>(null);
+  const [selectedPlanForSubscription, setSelectedPlanForSubscription] = useState<any>(null);
+  const [currentUser, setCurrentUser] = useState<any>(null);
   const [isFavourited, setIsFavourited] = useState(false);
   const [favouriteLoading, setFavouriteLoading] = useState(false);
 
   useEffect(() => {
     fetchProvider();
+    fetchUserSession();
   }, [slug]);
+
+  const fetchUserSession = async () => {
+    try {
+      const res = await fetch("/api/auth/me");
+      const data = await res.json();
+      if (data.user) setCurrentUser(data.user);
+    } catch (e) {
+      console.error(e);
+    }
+  };
 
   const fetchProvider = async () => {
     setLoading(true);
@@ -340,6 +357,20 @@ export default function ProviderDetailPage() {
                         <span>Allergen info: {provider.todayLunch.allergenNotes}</span>
                       </div>
                     )}
+
+                    {/* Order Action Button */}
+                    <div className="pt-3 border-t border-stone-100 flex items-center justify-between">
+                      <span className="text-[11px] text-stone-500 font-medium">
+                        Customise items, spice level & dietary notes
+                      </span>
+                      <button
+                        onClick={() => setSelectedMenuForOrder(provider.todayLunch)}
+                        className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-extrabold text-xs shadow-xs transition-colors flex items-center gap-1.5"
+                      >
+                        <ShoppingBag className="w-4 h-4" />
+                        <span>Customise & Order Lunch</span>
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="p-6 rounded-2xl bg-stone-50 border border-stone-200 text-center text-xs text-stone-500">
@@ -392,6 +423,20 @@ export default function ProviderDetailPage() {
                           </div>
                         </div>
                       ))}
+                    </div>
+
+                    {/* Order Action Button */}
+                    <div className="pt-3 border-t border-stone-100 flex items-center justify-between">
+                      <span className="text-[11px] text-stone-500 font-medium">
+                        Customise items, spice level & dietary notes
+                      </span>
+                      <button
+                        onClick={() => setSelectedMenuForOrder(provider.todayDinner)}
+                        className="px-5 py-2.5 rounded-xl bg-stone-900 hover:bg-black text-white font-extrabold text-xs shadow-xs transition-colors flex items-center gap-1.5"
+                      >
+                        <ShoppingBag className="w-4 h-4" />
+                        <span>Customise & Order Dinner</span>
+                      </button>
                     </div>
                   </div>
                 ) : (
@@ -447,12 +492,20 @@ export default function ProviderDetailPage() {
                         </div>
                       </div>
 
-                      <button
-                        onClick={() => setIsTrialModalOpen(true)}
-                        className="mt-4 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-xs transition-colors"
-                      >
-                        Request Plan Trial
-                      </button>
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <button
+                          onClick={() => setSelectedPlanForSubscription(plan)}
+                          className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs transition-colors"
+                        >
+                          Subscribe to Plan
+                        </button>
+                        <button
+                          onClick={() => setIsTrialModalOpen(true)}
+                          className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold transition-colors"
+                        >
+                          Request Trial First
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -574,19 +627,31 @@ export default function ProviderDetailPage() {
 
               {/* Action Buttons */}
               <div className="space-y-3">
+                {(provider.todayLunch || provider.todayDinner) && (
+                  <button
+                    onClick={() =>
+                      setSelectedMenuForOrder(provider.todayLunch || provider.todayDinner)
+                    }
+                    className="w-full py-3.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-extrabold text-sm shadow-md transition-all flex items-center justify-center gap-2"
+                  >
+                    <ShoppingBag className="w-4 h-4" />
+                    <span>Customise & Order Today's Meal</span>
+                  </button>
+                )}
+
                 <button
                   onClick={() => setIsTrialModalOpen(true)}
-                  className="w-full py-3.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2"
+                  className="w-full py-2.5 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-xs shadow-xs transition-all flex items-center justify-center gap-2"
                 >
-                  <Sparkles className="w-4 h-4" />
-                  <span>Request a Trial Meal</span>
+                  <Sparkles className="w-4 h-4 text-brand-600" />
+                  <span>Request a Sample Trial Meal</span>
                 </button>
 
                 <a
                   href={whatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm transition-all flex items-center justify-center gap-2"
+                  className="w-full py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition-all flex items-center justify-center gap-2"
                 >
                   <MessageSquare className="w-4 h-4" />
                   <span>Chat on WhatsApp</span>
@@ -594,7 +659,7 @@ export default function ProviderDetailPage() {
 
                 <button
                   onClick={() => setIsEnquiryModalOpen(true)}
-                  className="w-full py-2.5 rounded-2xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-semibold text-xs transition-colors"
+                  className="w-full py-2 rounded-2xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-semibold text-xs transition-colors"
                 >
                   Send Subscription Enquiry
                 </button>
@@ -642,6 +707,28 @@ export default function ProviderDetailPage() {
         isOpen={isEnquiryModalOpen}
         onClose={() => setIsEnquiryModalOpen(false)}
       />
+
+      {/* Meal Order Customization Modal */}
+      {selectedMenuForOrder && (
+        <MealOrderModal
+          provider={provider}
+          menu={selectedMenuForOrder}
+          isOpen={!!selectedMenuForOrder}
+          onClose={() => setSelectedMenuForOrder(null)}
+          currentUser={currentUser}
+        />
+      )}
+
+      {/* Plan Subscription Modal */}
+      {selectedPlanForSubscription && (
+        <PlanSubscriptionModal
+          provider={provider}
+          plan={selectedPlanForSubscription}
+          isOpen={!!selectedPlanForSubscription}
+          onClose={() => setSelectedPlanForSubscription(null)}
+          currentUser={currentUser}
+        />
+      )}
     </div>
   );
 }

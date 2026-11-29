@@ -4,7 +4,7 @@
 export function buildWhatsAppLink(
   phoneNumber: string,
   providerName: string,
-  purpose: "ENQUIRY" | "TRIAL" | "MENU" = "ENQUIRY"
+  purpose: "ENQUIRY" | "TRIAL" | "MENU" | "ORDER_QUERY" | "SUBSCRIPTION" | "SUBSCRIPTION_QUERY" = "ENQUIRY"
 ): string {
   // Clean phone number (strip spaces, dashes, plus)
   let cleanNumber = phoneNumber.replace(/[^0-9]/g, "");
@@ -21,6 +21,13 @@ export function buildWhatsAppLink(
       break;
     case "MENU":
       message = `Hi ${providerName}, I am viewing your kitchen on Tiffin Finder. Could you please share your upcoming weekly menu schedule?`;
+      break;
+    case "ORDER_QUERY":
+      message = `Hi ${providerName}, I have placed an order with your kitchen on Tiffin Finder. Could you please share an update on the preparation and delivery?`;
+      break;
+    case "SUBSCRIPTION":
+    case "SUBSCRIPTION_QUERY":
+      message = `Hi ${providerName}, I have a query regarding my meal subscription with your kitchen on Tiffin Finder.`;
       break;
     case "ENQUIRY":
     default:

@@ -37,7 +37,7 @@ export const providerOnboardingSchema = z.object({
 
 export const menuSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD"),
-  mealType: z.enum(["LUNCH", "DINNER"]),
+  mealType: z.enum(["LUNCH", "DINNER", "BREAKFAST", "SNACKS"]),
   title: z.string().min(3, "Menu title is required"),
   priceMinor: z.number().min(1000, "Price must be at least ₹10 (1000 paise)"),
   availableQuantity: z.number().min(1, "Available quantity must be at least 1"),
@@ -100,4 +100,41 @@ export const reviewSchema = z.object({
   packagingRating: z.number().min(1).max(5).default(5),
   punctualityRating: z.number().min(1).max(5).default(5),
   comment: z.string().min(5, "Comment must be at least 5 characters"),
+});
+
+export const orderCreateSchema = z.object({
+  providerId: z.string().uuid("Invalid provider ID"),
+  menuId: z.string().optional(),
+  mealType: z.enum(["LUNCH", "DINNER", "BREAKFAST", "SNACKS"]).default("LUNCH"),
+  deliveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD"),
+  deliveryMethod: z.enum(["DIRECT_DELIVERY", "PICKUP"]).default("DIRECT_DELIVERY"),
+  deliveryAddress: z.string().min(5, "Address must be at least 5 characters"),
+  deliveryLocality: z.string().min(2, "Locality is required"),
+  deliveryTimeWindow: z.string().optional(),
+  dietaryPreference: z.string().default("REGULAR"),
+  specialInstructions: z.string().optional(),
+  customerName: z.string().min(2, "Customer name is required"),
+  contactPhone: z.string().min(10, "Valid 10-digit phone number is required"),
+  quantity: z.number().min(1).max(50).default(1),
+  items: z.array(
+    z.object({
+      name: z.string().min(1),
+      quantity: z.number().min(1).default(1),
+      priceMinor: z.number().min(0).default(0),
+      category: z.string().optional(),
+    })
+  ).min(1, "At least one item is required"),
+});
+
+export const subscriptionCreateSchema = z.object({
+  providerId: z.string().uuid("Invalid provider ID"),
+  mealPlanId: z.string().uuid("Invalid meal plan ID"),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Start date must be YYYY-MM-DD"),
+  mealType: z.enum(["LUNCH", "DINNER", "BOTH", "BREAKFAST", "SNACKS"]).default("LUNCH"),
+  dietaryPreference: z.string().default("REGULAR"),
+  deliveryAddress: z.string().min(5, "Delivery address is required"),
+  deliveryLocality: z.string().min(2, "Delivery locality is required"),
+  deliveryTimeWindow: z.string().optional(),
+  customerName: z.string().min(2, "Customer name is required"),
+  customerPhone: z.string().min(10, "Phone number is required"),
 });

@@ -25,8 +25,9 @@ export default function DailyMenuEditorPage() {
   const yesterdayStr = getBusinessDateString(-1);
 
   const [date, setDate] = useState(todayStr);
-  const [mealType, setMealType] = useState<"LUNCH" | "DINNER">("LUNCH");
+  const [mealType, setMealType] = useState<"BREAKFAST" | "LUNCH" | "SNACKS" | "DINNER">("LUNCH");
   const [title, setTitle] = useState("");
+  const [isChefSpecial, setIsChefSpecial] = useState(false);
   const [priceRupees, setPriceRupees] = useState("120");
   const [availableQuantity, setAvailableQuantity] = useState("40");
   const [cutoffTime, setCutoffTime] = useState("10:30");
@@ -35,11 +36,11 @@ export default function DailyMenuEditorPage() {
   const [allergenNotes, setAllergenNotes] = useState("");
   const [customerNotes, setCustomerNotes] = useState("");
 
-  const [items, setItems] = useState<Array<{ name: string; description: string; category: string }>>([
-    { name: "Paneer Butter Masala", description: "Rich homestyle tomato-cashew gravy", category: "MAIN" },
-    { name: "Yellow Dal Tadka", description: "Tempered with cumin & hing", category: "CURRY" },
-    { name: "4 Whole Wheat Phulkas", description: "Soft rotis with pure cow ghee", category: "BREAD" },
-    { name: "Steamed Jeera Rice", description: "Fragrant basmati rice", category: "RICE" },
+  const [items, setItems] = useState<Array<{ name: string; description: string; category: string; isAvailable: boolean }>>([
+    { name: "Paneer Butter Masala", description: "Rich homestyle tomato-cashew gravy", category: "MAIN", isAvailable: true },
+    { name: "Yellow Dal Tadka", description: "Tempered with cumin & hing", category: "CURRY", isAvailable: true },
+    { name: "4 Whole Wheat Phulkas", description: "Soft rotis with pure cow ghee", category: "BREAD", isAvailable: true },
+    { name: "Steamed Jeera Rice", description: "Fragrant basmati rice", category: "RICE", isAvailable: true },
   ]);
 
   const [loading, setLoading] = useState(false);
@@ -61,14 +62,14 @@ export default function DailyMenuEditorPage() {
   };
 
   const handleAddItem = () => {
-    setItems([...items, { name: "", description: "", category: "MAIN" }]);
+    setItems([...items, { name: "", description: "", category: "MAIN", isAvailable: true }]);
   };
 
   const handleRemoveItem = (index: number) => {
     setItems(items.filter((_, idx) => idx !== index));
   };
 
-  const handleItemChange = (index: number, field: string, value: string) => {
+  const handleItemChange = (index: number, field: string, value: any) => {
     const updated = [...items];
     (updated[index] as any)[field] = value;
     setItems(updated);
@@ -117,22 +118,31 @@ export default function DailyMenuEditorPage() {
 
     try {
       const priceMinor = Math.round(parseFloat(priceRupees) * 100);
+      const menuTitle = isChefSpecial && !title.toLowerCase().includes("special") ? `⭐ Chef's Special: ${title}` : title;
+      const effectiveDietaryTags = isChefSpecial && !dietaryTags.includes("CHEF_SPECIAL") ? [...dietaryTags, "CHEF_SPECIAL"] : dietaryTags;
+
       const res = await fetch("/api/menus", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           date,
           mealType,
-          title,
+          title: menuTitle,
           priceMinor,
           availableQuantity: parseInt(availableQuantity, 10),
           status: "PUBLISHED",
           cutoffTime,
           deliveryWindow,
-          dietaryTags,
+          dietaryTags: effectiveDietaryTags,
           allergenNotes,
           customerNotes,
-          items: filteredItems,
+          items: filteredItems.map((it) => ({
+            name: it.name,
+            description: it.description || "",
+            category: it.category || "MAIN",
+            isVegetarian: true,
+            isAvailable: it.isAvailable !== false,
+          })),
         }),
       });
 
@@ -230,7 +240,22 @@ export default function DailyMenuEditorPage() {
 
           <div>
             <label className="block font-semibold mb-1">Meal Type *</label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMealType("BREAKFAST");
+                  setCutoffTime("07:30");
+                  setDeliveryWindow("08:00 - 09:30");
+                }}
+                className={`py-2 rounded-xl border font-bold text-center text-xs transition-colors ${
+                  mealType === "BREAKFAST"
+                    ? "bg-amber-100 border-amber-400 text-amber-950"
+                    : "border-stone-200 text-stone-600 hover:bg-stone-50"
+                }`}
+              >
+                🌅 Breakfast
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -238,7 +263,7 @@ export default function DailyMenuEditorPage() {
                   setCutoffTime("10:30");
                   setDeliveryWindow("12:15 - 13:45");
                 }}
-                className={`py-2.5 rounded-xl border font-bold text-center ${
+                className={`py-2 rounded-xl border font-bold text-center text-xs transition-colors ${
                   mealType === "LUNCH"
                     ? "bg-amber-100 border-amber-400 text-amber-950"
                     : "border-stone-200 text-stone-600 hover:bg-stone-50"
@@ -249,11 +274,26 @@ export default function DailyMenuEditorPage() {
               <button
                 type="button"
                 onClick={() => {
+                  setMealType("SNACKS");
+                  setCutoffTime("15:30");
+                  setDeliveryWindow("16:30 - 18:00");
+                }}
+                className={`py-2 rounded-xl border font-bold text-center text-xs transition-colors ${
+                  mealType === "SNACKS"
+                    ? "bg-orange-100 border-orange-400 text-orange-950"
+                    : "border-stone-200 text-stone-600 hover:bg-stone-50"
+                }`}
+              >
+                ☕ Snacks
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setMealType("DINNER");
                   setCutoffTime("18:30");
                   setDeliveryWindow("19:45 - 21:15");
                 }}
-                className={`py-2.5 rounded-xl border font-bold text-center ${
+                className={`py-2 rounded-xl border font-bold text-center text-xs transition-colors ${
                   mealType === "DINNER"
                     ? "bg-stone-900 border-stone-900 text-white"
                     : "border-stone-200 text-stone-600 hover:bg-stone-50"
@@ -267,8 +307,20 @@ export default function DailyMenuEditorPage() {
 
         {/* Title & Price */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="sm:col-span-2">
-            <label className="block font-semibold mb-1">Menu Title / Special Name *</label>
+          <div className="sm:col-span-2 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="block font-semibold">Menu Title / Special Name *</label>
+              <label className="flex items-center gap-1.5 text-xs text-amber-800 font-bold cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={isChefSpecial}
+                  onChange={(e) => setIsChefSpecial(e.target.checked)}
+                  className="rounded text-amber-600 focus:ring-amber-500 w-3.5 h-3.5"
+                />
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <span>Mark as Chef's Special / Today's Special</span>
+              </label>
+            </div>
             <input
               type="text"
               required
@@ -328,7 +380,12 @@ export default function DailyMenuEditorPage() {
         {/* Dishes Breakdown (Dynamic Items) */}
         <div className="space-y-3 pt-2">
           <div className="flex items-center justify-between">
-            <label className="block font-bold text-stone-900 text-sm">Dishes in this Thali / Box *</label>
+            <div>
+              <label className="block font-bold text-stone-900 text-sm">Dishes in this Thali / Box *</label>
+              <p className="text-[11px] text-stone-500">
+                Receivers can view items and choose customizations. You can toggle dish availability here.
+              </p>
+            </div>
             <button
               type="button"
               onClick={handleAddItem}
@@ -341,26 +398,26 @@ export default function DailyMenuEditorPage() {
 
           <div className="space-y-2">
             {items.map((item, idx) => (
-              <div key={idx} className="flex gap-2 items-center p-2.5 rounded-xl bg-stone-50 border border-stone-200">
+              <div key={idx} className="flex flex-wrap sm:flex-nowrap gap-2 items-center p-2.5 rounded-xl bg-stone-50 border border-stone-200">
                 <input
                   type="text"
                   required
                   value={item.name}
                   onChange={(e) => handleItemChange(idx, "name", e.target.value)}
                   placeholder="Dish name (e.g. 4 Phulkas / Dal Tadka)"
-                  className="flex-1 p-2 rounded-lg border border-stone-300 bg-white"
+                  className="flex-1 min-w-[140px] p-2 rounded-lg border border-stone-300 bg-white"
                 />
                 <input
                   type="text"
                   value={item.description}
                   onChange={(e) => handleItemChange(idx, "description", e.target.value)}
                   placeholder="Short description (optional)"
-                  className="flex-1 p-2 rounded-lg border border-stone-300 bg-white"
+                  className="flex-1 min-w-[120px] p-2 rounded-lg border border-stone-300 bg-white"
                 />
                 <select
                   value={item.category}
                   onChange={(e) => handleItemChange(idx, "category", e.target.value)}
-                  className="p-2 rounded-lg border border-stone-300 bg-white"
+                  className="p-2 rounded-lg border border-stone-300 bg-white text-xs font-medium"
                 >
                   <option value="MAIN">Main</option>
                   <option value="CURRY">Curry/Dal</option>
@@ -369,11 +426,26 @@ export default function DailyMenuEditorPage() {
                   <option value="DESSERT">Sweet</option>
                   <option value="SALAD">Salad</option>
                 </select>
+
+                <button
+                  type="button"
+                  onClick={() => handleItemChange(idx, "isAvailable", !item.isAvailable)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                    item.isAvailable !== false
+                      ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                      : "bg-stone-200 text-stone-600 border-stone-300"
+                  }`}
+                  title="Toggle dish availability"
+                >
+                  {item.isAvailable !== false ? "✓ Available" : "✗ Unavailable"}
+                </button>
+
                 {items.length > 1 && (
                   <button
                     type="button"
                     onClick={() => handleRemoveItem(idx)}
                     className="p-2 text-stone-400 hover:text-red-600"
+                    title="Remove item"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
