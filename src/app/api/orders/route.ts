@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
     const where: any = {};
 
     if (orderNumber) {
-      where.orderNumber = { contains: orderNumber.trim() };
+      where.orderNumber = { contains: orderNumber.trim(), mode: "insensitive" };
     }
     if (status && status !== "ALL") {
       where.status = status;

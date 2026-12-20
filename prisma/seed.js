@@ -14,6 +14,12 @@ function getFormattedDate(offsetDays = 0) {
 }
 
 async function main() {
+  if (process.env.ALLOW_DEMO_SEED !== 'true') {
+    throw new Error(
+      'Refusing to run destructive demo seed: this script wipes all tables. Set ALLOW_DEMO_SEED=true only for local or staging databases.'
+    );
+  }
+
   console.log('Seeding Tiffin Finder database with realistic demo data...');
 
   // Clear existing records cleanly

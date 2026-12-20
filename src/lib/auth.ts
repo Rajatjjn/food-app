@@ -3,8 +3,19 @@ import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
 import { prisma } from "./prisma";
 
-const JWT_SECRET = process.env.JWT_SECRET || "tiffin-finder-secure-jwt-secret-key-min-32-chars-long";
+const DEV_FALLBACK_JWT_SECRET = "tiffin-finder-local-dev-jwt-secret-change-in-production";
 const COOKIE_NAME = "tf_session";
+
+function getJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (secret && secret.length >= 32) {
+    return secret;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("JWT_SECRET must be set to a random string of at least 32 characters in production.");
+  }
+  return secret || DEV_FALLBACK_JWT_SECRET;
+}
 
 export interface TokenPayload {
   userId: string;
@@ -14,12 +25,12 @@ export interface TokenPayload {
 }
 
 export function signToken(payload: TokenPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: "7d" });
 }
 
 export function verifyToken(token: string): TokenPayload | null {
   try {
-    return jwt.verify(token, JWT_SECRET) as TokenPayload;
+    return jwt.verify(token, getJwtSecret()) as TokenPayload;
   } catch {
     return null;
   }

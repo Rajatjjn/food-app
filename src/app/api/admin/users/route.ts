@@ -11,26 +11,32 @@ export async function GET(req: NextRequest) {
     const search = searchParams.get("search")?.trim();
     const city = searchParams.get("city")?.trim();
 
-    const where: any = {};
+    const andClauses: any[] = [];
 
     if (role && role !== "ALL") {
-      where.role = role;
+      andClauses.push({ role });
     }
 
     if (search) {
-      where.OR = [
-        { name: { contains: search } },
-        { email: { contains: search } },
-        { phone: { contains: search } },
-      ];
+      andClauses.push({
+        OR: [
+          { name: { contains: search, mode: "insensitive" } },
+          { email: { contains: search, mode: "insensitive" } },
+          { phone: { contains: search, mode: "insensitive" } },
+        ],
+      });
     }
 
     if (city && city !== "All") {
-      where.OR = [
-        { customerProfile: { preferredCity: city } },
-        { providerProfile: { city: city } },
-      ];
+      andClauses.push({
+        OR: [
+          { customerProfile: { preferredCity: { equals: city, mode: "insensitive" } } },
+          { providerProfile: { city: { equals: city, mode: "insensitive" } } },
+        ],
+      });
     }
+
+    const where: any = andClauses.length > 0 ? { AND: andClauses } : {};
 
     const users = await prisma.user.findMany({
       where,

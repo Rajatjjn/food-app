@@ -27,14 +27,14 @@ export async function GET(req: NextRequest) {
     const andClauses: any[] = [{ status: "APPROVED" }];
 
     if (city) {
-      andClauses.push({ city: { equals: city } });
+      andClauses.push({ city: { equals: city, mode: "insensitive" } });
     }
 
     if (locality && locality !== "All" && locality !== "") {
       andClauses.push({
         OR: [
-          { locality: { contains: locality } },
-          { serviceAreas: { some: { locality: { contains: locality } } } },
+          { locality: { contains: locality, mode: "insensitive" } },
+          { serviceAreas: { some: { locality: { contains: locality, mode: "insensitive" } } } },
         ],
       });
     }
@@ -42,12 +42,12 @@ export async function GET(req: NextRequest) {
     if (query) {
       andClauses.push({
         OR: [
-          { businessName: { contains: query } },
-          { locality: { contains: query } },
-          { city: { contains: query } },
-          { pincode: { contains: query } },
-          { description: { contains: query } },
-          { serviceAreas: { some: { locality: { contains: query } } } },
+          { businessName: { contains: query, mode: "insensitive" } },
+          { locality: { contains: query, mode: "insensitive" } },
+          { city: { contains: query, mode: "insensitive" } },
+          { pincode: { contains: query, mode: "insensitive" } },
+          { description: { contains: query, mode: "insensitive" } },
+          { serviceAreas: { some: { locality: { contains: query, mode: "insensitive" } } } },
         ],
       });
     }
@@ -65,7 +65,7 @@ export async function GET(req: NextRequest) {
     if (dietary === "VEG") {
       whereClause.isVegetarianOnly = true;
     } else if (dietary === "JAIN") {
-      whereClause.dietaryCategories = { contains: "JAIN" };
+      whereClause.dietaryCategories = { contains: "JAIN", mode: "insensitive" };
     }
 
     if (trialOnly) {
