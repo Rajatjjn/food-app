@@ -216,11 +216,18 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({
-      providers: results,
-      total: results.length,
-      todayDate,
-    });
+    return NextResponse.json(
+      {
+        providers: results,
+        total: results.length,
+        todayDate,
+      },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+        },
+      }
+    );
   } catch (error) {
     console.error("Fetch tiffins error:", error);
     return NextResponse.json({ error: "Failed to fetch providers" }, { status: 500 });

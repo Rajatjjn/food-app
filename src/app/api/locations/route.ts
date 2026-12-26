@@ -67,13 +67,20 @@ export async function GET(req: NextRequest) {
       statesMap[state].push(cityName);
     }
 
-    return NextResponse.json({
-      locations: dbLocations,
-      cities,
-      cityNames,
-      states: INDIAN_STATES_AND_UTS,
-      statesMap,
-    });
+    return NextResponse.json(
+      {
+        locations: dbLocations,
+        cities,
+        cityNames,
+        states: INDIAN_STATES_AND_UTS,
+        statesMap,
+      },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+        },
+      }
+    );
   } catch (error) {
     console.error("Fetch locations error:", error);
     return NextResponse.json({ error: "Failed to fetch locations" }, { status: 500 });

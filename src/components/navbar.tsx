@@ -32,28 +32,45 @@ export function Navbar() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
-  // Fetch session on route change
+  // Fetch session & unread notification count in parallel on route change
   useEffect(() => {
-    fetchSession();
-  }, [pathname]);
+    let active = true;
 
-  const fetchSession = async () => {
-    try {
-      const res = await fetch("/api/auth/me");
-      const data = await res.json();
-      if (data.user) {
-        setUser(data.user);
-        // Fetch notifications count
-        const notifRes = await fetch("/api/notifications");
-        const notifData = await notifRes.json();
-        setUnreadCount(notifData.unreadCount || 0);
-      } else {
-        setUser(null);
+    const loadSessionAndNotifications = async () => {
+      try {
+        const [meRes, notifRes] = await Promise.all([
+          fetch("/api/auth/me", { cache: "no-store" }),
+          fetch("/api/notifications", { cache: "no-store" }),
+        ]);
+
+        if (!active) return;
+
+        const data = meRes.ok ? await meRes.json() : { user: null };
+        if (!active) return;
+
+        if (data.user) {
+          setUser(data.user);
+          if (notifRes.ok) {
+            const notifData = await notifRes.json();
+            if (active) setUnreadCount(notifData.unreadCount || 0);
+          }
+        } else {
+          setUser(null);
+          setUnreadCount(0);
+        }
+      } catch {
+        if (active) {
+          setUser(null);
+          setUnreadCount(0);
+        }
       }
-    } catch {
-      setUser(null);
-    }
-  };
+    };
+
+    loadSessionAndNotifications();
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
 
   const clearAllClientData = () => {
     if (typeof window === "undefined") return;
