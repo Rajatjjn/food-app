@@ -5,6 +5,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, Rea
 interface CityContextType {
   selectedCity: string;
   setSelectedCity: (city: string) => void;
+  resetCity: () => void;
   availableCities: string[];
   setAvailableCities: (cities: string[]) => void;
   isLoading: boolean;
@@ -163,11 +164,24 @@ export function CityProvider({
     [availableCities, persistCity]
   );
 
+  const resetCity = useCallback(() => {
+    setSelectedCityState(DEFAULT_CITY);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      document.cookie = `${COOKIE_KEY}=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax`;
+    }
+  }, []);
+
   return (
     <CityContext.Provider
       value={{
         selectedCity,
         setSelectedCity,
+        resetCity,
         availableCities,
         setAvailableCities,
         isLoading,

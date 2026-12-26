@@ -20,11 +20,13 @@ import {
 import { useCity } from "@/lib/city-context";
 import { CitySelector } from "@/components/city-selector";
 import { NotificationDropdown } from "@/components/notification-dropdown";
+import { useUIFeedback } from "@/components/ui-feedback";
 
 export function Navbar() {
   const router = useRouter();
   const pathname = usePathname();
-  const { selectedCity, setSelectedCity, availableCities } = useCity();
+  const { selectedCity, setSelectedCity, resetCity, availableCities } = useCity();
+  const { toast, confirm } = useUIFeedback();
 
   const [user, setUser] = useState<any>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -53,15 +55,61 @@ export function Navbar() {
     }
   };
 
-  const handleLogout = async () => {
+  const clearAllClientData = () => {
+    if (typeof window === "undefined") return;
+
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      localStorage.clear();
+    } catch {
+      // Ignore storage errors
+    }
+
+    try {
+      sessionStorage.clear();
+    } catch {
+      // Ignore storage errors
+    }
+
+    // Expire all non-HttpOnly cookies accessible to JS
+    if (typeof document !== "undefined" && document.cookie) {
+      document.cookie.split(";").forEach((entry) => {
+        const eqIdx = entry.indexOf("=");
+        const name = (eqIdx >= 0 ? entry.slice(0, eqIdx) : entry).trim();
+        if (!name) return;
+        document.cookie = `${name}=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax`;
+        document.cookie = `${name}=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=${window.location.hostname}; SameSite=Lax`;
+      });
+    }
+
+    resetCity();
+  };
+
+  const handleLogout = async () => {
+    const confirmed = await confirm({
+      title: "Sign out of Tiffin Finder?",
+      message: "You will need to sign in again to access your orders, subscriptions, and saved kitchens.",
+      confirmLabel: "Logout",
+      cancelLabel: "Stay signed in",
+      tone: "warning",
+    });
+    if (!confirmed) return;
+
+    try {
+      const res = await fetch("/api/auth/logout", {
+        method: "POST",
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        toast.error("Failed to sign out. Please try again.");
+        return;
+      }
       setUser(null);
       setUnreadCount(0);
-      router.push("/");
-      router.refresh();
+      clearAllClientData();
+      window.location.assign("/");
     } catch (e) {
       console.error(e);
+      toast.error("Network error while signing out");
     }
   };
 
@@ -327,9 +375,11 @@ export function Navbar() {
 
                 {/* Logout Button */}
                 <button
+                  type="button"
                   onClick={handleLogout}
-                  className="p-2 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors"
+                  className="p-2 rounded-xl text-stone-400 hover:text-red-600 hover:bg-red-50 transition-colors"
                   title="Sign out"
+                  aria-label="Sign out"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>

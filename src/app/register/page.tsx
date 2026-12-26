@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { UtensilsCrossed, AlertCircle, ChefHat, User } from "lucide-react";
+import { PasswordInput } from "@/components/password-input";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -129,13 +130,13 @@ export default function RegisterPage() {
 
             <div>
               <label className="block font-semibold text-stone-700 mb-1">Password (min 6 characters) *</label>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 minLength={6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
+                autoComplete="new-password"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 focus:outline-none focus:border-brand-500 font-medium"
               />
             </div>

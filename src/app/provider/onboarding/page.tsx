@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { PasswordInput } from "@/components/password-input";
 import { ChefHat, CheckCircle2, AlertCircle, ArrowRight, ArrowLeft, ShieldCheck, User, Lock, Mail, Phone } from "lucide-react";
 
 export default function ProviderOnboardingPage() {
@@ -269,13 +270,13 @@ export default function ProviderOnboardingPage() {
 
               <div>
                 <label className="block font-semibold mb-1">Create Password (min 6 characters) *</label>
-                <input
-                  type="password"
+                <PasswordInput
                   required
                   minLength={6}
                   value={accountPassword}
                   onChange={(e) => setAccountPassword(e.target.value)}
                   placeholder="••••••••"
+                  autoComplete="new-password"
                   className="w-full p-2.5 rounded-xl border border-stone-300 focus:outline-none focus:border-brand-500 font-medium"
                 />
               </div>
