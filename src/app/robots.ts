@@ -1,7 +1,7 @@
 import type { MetadataRoute } from "next";
 
 export default function robots(): MetadataRoute.Robots {
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://food-app-2cg3.vercel.app";
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://tiffin-finder-in.vercel.app";
   return {
     rules: [
       {

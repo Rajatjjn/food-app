@@ -8,7 +8,7 @@ import { CityProvider } from "@/lib/city-context";
 import { UIFeedbackProvider } from "@/components/ui-feedback";
 
 const DEFAULT_CITY = process.env.NEXT_PUBLIC_DEFAULT_CITY || "Surat";
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://food-app-2cg3.vercel.app";
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://tiffin-finder-in.vercel.app";
 
 export const metadata: Metadata = {
   metadataBase: new URL(APP_URL),
