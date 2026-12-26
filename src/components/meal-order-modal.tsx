@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { formatCurrency } from "@/lib/formatters";
 import { buildWhatsAppLink } from "@/lib/whatsapp";
+import { getBusinessDateString } from "@/lib/time";
 
 interface MealOrderModalProps {
   provider: {
@@ -78,8 +79,14 @@ export function MealOrderModal({
   const [error, setError] = useState("");
   const [successOrder, setSuccessOrder] = useState<any>(null);
 
-  // Initialize all available items as selected on open
+  // Initialize all available items and reset transient state when modal opens/closes
   useEffect(() => {
+    if (!isOpen) {
+      setSuccessOrder(null);
+      setError("");
+      setLoading(false);
+      return;
+    }
     if (menu && menu.items) {
       setSelectedItemIds(menu.items.filter((it) => it.isAvailable).map((it) => it.id));
     }
@@ -90,18 +97,20 @@ export function MealOrderModal({
         setDeliveryLocality(currentUser.customerProfile.preferredLocality || provider.locality);
       }
     }
-  }, [menu, currentUser, isOpen]);
+  }, [menu, currentUser, isOpen, provider.locality]);
 
   if (!isOpen) return null;
 
   const toggleItem = (itemId: string) => {
     if (selectedItemIds.includes(itemId)) {
       if (selectedItemIds.length === 1) {
-        alert("Please select at least one dish in your meal.");
+        setError("Please select at least one dish in your meal.");
         return;
       }
+      setError("");
       setSelectedItemIds(selectedItemIds.filter((id) => id !== itemId));
     } else {
+      setError("");
       setSelectedItemIds([...selectedItemIds, itemId]);
     }
   };
@@ -140,20 +149,14 @@ export function MealOrderModal({
           quantity,
           customerName,
           contactPhone,
-          deliveryDate: new Date().toISOString().split("T")[0],
+          deliveryDate: getBusinessDateString(0),
           deliveryMethod,
           deliveryAddress: deliveryMethod === "DIRECT_DELIVERY" ? deliveryAddress : "Self Pickup at Kitchen",
           deliveryLocality,
           deliveryTimeWindow: menu.deliveryWindow || (menu.mealType === "LUNCH" ? provider.lunchDeliveryWindow : provider.dinnerDeliveryWindow),
           dietaryPreference,
           specialInstructions,
-          selectedItems: selectedDishObjects.map((it) => ({
-            name: it.name,
-            category: it.category,
-            quantity: 1,
-            unitPriceMinor: Math.round(menu.priceMinor / selectedDishObjects.length),
-          })),
-          totalAmountMinor: grandTotal,
+          selectedItemIds,
         }),
       });
 

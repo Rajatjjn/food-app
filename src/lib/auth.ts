@@ -77,7 +77,10 @@ export async function getSessionUser() {
 
     if (!user || !user.isActive) return null;
     return user;
-  } catch {
+  } catch (err: any) {
+    if (err?.digest !== "DYNAMIC_SERVER_USAGE") {
+      console.error("getSessionUser error:", err);
+    }
     return null;
   }
 }

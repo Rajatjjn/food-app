@@ -1,7 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 
 interface CityContextType {
   selectedCity: string;
@@ -13,7 +12,54 @@ interface CityContextType {
 
 const CityContext = createContext<CityContextType | undefined>(undefined);
 
-const DEFAULT_CITY = "Pune";
+const DEFAULT_CITY = process.env.NEXT_PUBLIC_DEFAULT_CITY || "Surat";
+const STORAGE_KEY = "tf_selected_city";
+const COOKIE_KEY = "tf_city";
+
+const FALLBACK_CITIES = [
+  "Ahmedabad",
+  "Bengaluru",
+  "Chennai",
+  "Delhi",
+  "Hyderabad",
+  "Indore",
+  "Jaipur",
+  "Kolkata",
+  "Lucknow",
+  "Mumbai",
+  "Noida",
+  "Pune",
+  "Surat",
+];
+
+function readCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
+  if (!match || !match[1]) return null;
+  try {
+    return decodeURIComponent(match[1]).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCookie(name: string, value: string) {
+  if (typeof document === "undefined") return;
+  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=31536000; SameSite=Lax`;
+}
+
+function normalizeCityValue(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const clean = raw.trim();
+  if (!clean || clean.toLowerCase() === "all") return null;
+  return clean;
+}
+
+function matchCanonicalCity(candidate: string, list: string[]): string {
+  const lower = candidate.toLowerCase();
+  const matched = list.find((c) => c.toLowerCase() === lower);
+  return matched || candidate;
+}
 
 export function CityProvider({
   children,
@@ -22,118 +68,100 @@ export function CityProvider({
   children: ReactNode;
   initialCity?: string;
 }) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
+  const safeInitial = normalizeCityValue(initialCity) || DEFAULT_CITY;
 
-  // Read cookie helper
-  const getCookie = (name: string): string | null => {
-    if (typeof document === "undefined") return null;
-    const match = document.cookie.match(new RegExp("(^| )" + name + "=([^;]+)"));
-    return match ? decodeURIComponent(match[2]) : null;
-  };
-
-  // Set cookie helper with 1 year expiration
-  const setCookie = (name: string, value: string) => {
-    if (typeof document === "undefined") return;
-    document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=31536000; SameSite=Lax`;
-  };
-
-  // Lazily initialize synchronously so there is zero flash of Pune and zero race condition on refresh
-  const [selectedCity, setSelectedCityState] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      const urlCity = new URLSearchParams(window.location.search).get("city");
-      if (urlCity && urlCity.trim() && urlCity !== "All") {
-        return urlCity.trim();
-      }
-      const stored = localStorage.getItem("tf_selected_city");
-      if (stored && stored.trim()) {
-        return stored.trim();
-      }
-      const match = document.cookie.match(/(^| )tf_city=([^;]+)/);
-      if (match && match[2]) {
-        return decodeURIComponent(match[2]).trim();
-      }
-    }
-    return initialCity || DEFAULT_CITY;
-  });
-
-  const [availableCities, setAvailableCities] = useState<string[]>([
-    "Pune",
-    "Surat",
-    "Noida",
-    "Delhi",
-    "Mumbai",
-    "Bengaluru",
-    "Ahmedabad",
-    "Jaipur",
-    "Hyderabad",
-    "Indore",
-    "Lucknow",
-    "Kolkata",
-    "Chennai",
-  ]);
+  // Deterministic initial state from server cookie prevents hydration mismatches
+  const [selectedCity, setSelectedCityState] = useState<string>(safeInitial);
+  const [availableCities, setAvailableCities] = useState<string[]>(() =>
+    FALLBACK_CITIES.some((c) => c.toLowerCase() === safeInitial.toLowerCase())
+      ? FALLBACK_CITIES
+      : [safeInitial, ...FALLBACK_CITIES].sort()
+  );
   const [isLoading, setIsLoading] = useState(true);
 
-  // Synchronize on mount and load dynamic locations
-  useEffect(() => {
-    const urlCity = searchParams?.get("city");
-    const storedCity = typeof window !== "undefined" ? localStorage.getItem("tf_selected_city") : null;
-    const cookieCity = getCookie("tf_city");
-
-    let effectiveCity = selectedCity;
-    if (urlCity && urlCity.trim() && urlCity !== "All") {
-      effectiveCity = urlCity.trim();
-    } else if (storedCity && storedCity.trim()) {
-      effectiveCity = storedCity.trim();
-    } else if (cookieCity && cookieCity.trim()) {
-      effectiveCity = cookieCity.trim();
-    }
-
-    if (effectiveCity !== selectedCity) {
-      setSelectedCityState(effectiveCity);
-    }
-
+  const persistCity = useCallback((city: string) => {
+    const normalized = normalizeCityValue(city);
+    if (!normalized) return;
     if (typeof window !== "undefined") {
-      localStorage.setItem("tf_selected_city", effectiveCity);
+      try {
+        localStorage.setItem(STORAGE_KEY, normalized);
+      } catch {
+        // Ignore storage quota/privacy-mode errors
+      }
     }
-    setCookie("tf_city", effectiveCity);
+    writeCookie(COOKIE_KEY, normalized);
+  }, []);
 
-    // Fetch dynamic cities from location API
+  // On mount, reconcile persisted client storage with server cookie (never clear/wipe city)
+  useEffect(() => {
+    let stored: string | null = null;
+    try {
+      stored = normalizeCityValue(localStorage.getItem(STORAGE_KEY));
+    } catch {
+      stored = null;
+    }
+    const cookieVal = normalizeCityValue(readCookie(COOKIE_KEY));
+    const effective = cookieVal || stored || safeInitial;
+
+    setSelectedCityState(effective);
+    persistCity(effective);
+
+    let active = true;
     fetch("/api/locations")
       .then((res) => res.json())
       .then((data) => {
-        if (data.cityNames && data.cityNames.length > 0) {
-          setAvailableCities(data.cityNames);
-        }
+        if (!active) return;
+        const incoming: string[] = Array.isArray(data?.cityNames) ? data.cityNames : [];
+        if (incoming.length === 0) return;
+
+        // Always guarantee the currently selected city stays in the dropdown list
+        setSelectedCityState((current) => {
+          const canonical = matchCanonicalCity(current, incoming);
+          const merged = incoming.some((c) => c.toLowerCase() === canonical.toLowerCase())
+            ? incoming
+            : [canonical, ...incoming].sort();
+          setAvailableCities(merged);
+          persistCity(canonical);
+          return canonical;
+        });
       })
       .catch((err) => console.error("Error loading cities in CityContext:", err))
-      .finally(() => setIsLoading(false));
-  }, []);
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
 
-  // Listen for searchParams changes (e.g. user clicks a city link or back/forward)
-  useEffect(() => {
-    const urlCity = searchParams?.get("city");
-    if (urlCity && urlCity.trim() && urlCity !== "All" && urlCity.trim() !== selectedCity) {
-      const cleanCity = urlCity.trim();
-      setSelectedCityState(cleanCity);
-      if (typeof window !== "undefined") {
-        localStorage.setItem("tf_selected_city", cleanCity);
+    // Keep multiple browser tabs in sync when user changes city from top bar
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY) return;
+      const next = normalizeCityValue(e.newValue);
+      if (next) {
+        setSelectedCityState(next);
+        writeCookie(COOKIE_KEY, next);
       }
-      setCookie("tf_city", cleanCity);
-    }
-  }, [searchParams]);
+    };
+    window.addEventListener("storage", handleStorage);
 
-  const setSelectedCity = (city: string) => {
-    if (!city) return;
-    const cleanCity = city.trim();
-    setSelectedCityState(cleanCity);
+    return () => {
+      active = false;
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [safeInitial, persistCity]);
 
-    if (typeof window !== "undefined") {
-      localStorage.setItem("tf_selected_city", cleanCity);
-      window.dispatchEvent(new CustomEvent("cityChange", { detail: cleanCity }));
-    }
-    setCookie("tf_city", cleanCity);
-  };
+  const setSelectedCity = useCallback(
+    (city: string) => {
+      const normalized = normalizeCityValue(city);
+      if (!normalized) return;
+      const canonical = matchCanonicalCity(normalized, availableCities);
+      setSelectedCityState(canonical);
+      setAvailableCities((prev) =>
+        prev.some((c) => c.toLowerCase() === canonical.toLowerCase())
+          ? prev
+          : [canonical, ...prev].sort()
+      );
+      persistCity(canonical);
+    },
+    [availableCities, persistCity]
+  );
 
   return (
     <CityContext.Provider

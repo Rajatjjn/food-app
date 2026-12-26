@@ -11,19 +11,21 @@ export async function GET(req: NextRequest) {
     const rawCity = searchParams.get("city");
     const city = rawCity && rawCity !== "All" && rawCity !== "" ? rawCity.trim() : null;
     const locality = searchParams.get("locality")?.trim();
-    const mealType = searchParams.get("mealType"); // LUNCH, DINNER
-    const dietary = searchParams.get("dietary"); // VEG, JAIN, NON_VEG
-    const planType = searchParams.get("planType"); // SINGLE_MEAL, WEEKLY, MONTHLY
-    const minPrice = searchParams.get("minPrice") ? parseInt(searchParams.get("minPrice")!, 10) * 100 : undefined;
-    const maxPrice = searchParams.get("maxPrice") ? parseInt(searchParams.get("maxPrice")!, 10) * 100 : undefined;
-    const minRating = searchParams.get("minRating") ? parseFloat(searchParams.get("minRating")!) : undefined;
+    const mealType = searchParams.get("mealType");
+    const dietary = searchParams.get("dietary");
+    const planType = searchParams.get("planType");
+    const rawMinPrice = searchParams.get("minPrice");
+    const rawMaxPrice = searchParams.get("maxPrice");
+    const rawMinRating = searchParams.get("minRating");
+    const minPrice = rawMinPrice && Number.isFinite(Number(rawMinPrice)) ? Math.max(0, parseInt(rawMinPrice, 10)) * 100 : undefined;
+    const maxPrice = rawMaxPrice && Number.isFinite(Number(rawMaxPrice)) ? Math.max(0, parseInt(rawMaxPrice, 10)) * 100 : undefined;
+    const minRating = rawMinRating && Number.isFinite(Number(rawMinRating)) ? parseFloat(rawMinRating) : undefined;
     const trialOnly = searchParams.get("trialOnly") === "true";
     const updatedTodayOnly = searchParams.get("updatedToday") === "true";
-    const sortBy = searchParams.get("sortBy") || "relevance"; // relevance, price_asc, price_desc, rating, updated
+    const sortBy = searchParams.get("sortBy") || "relevance";
 
     const todayDate = getBusinessDateString(0);
 
-    // Build Prisma query filters
     const andClauses: any[] = [{ status: "APPROVED" }];
 
     if (city) {
@@ -66,11 +68,24 @@ export async function GET(req: NextRequest) {
       whereClause.isVegetarianOnly = true;
     } else if (dietary === "JAIN") {
       whereClause.dietaryCategories = { contains: "JAIN", mode: "insensitive" };
+    } else if (dietary === "NON_VEG") {
+      whereClause.isVegetarianOnly = false;
     }
 
-    if (trialOnly) {
+    if (trialOnly || planType) {
       whereClause.mealPlans = {
-        some: { hasTrial: true, isActive: true },
+        some: {
+          isActive: true,
+          ...(trialOnly ? { hasTrial: true } : {}),
+          ...(planType && planType !== "ALL"
+            ? {
+                planType:
+                  planType === "MONTHLY"
+                    ? { in: ["MONTHLY_LUNCH", "MONTHLY_DINNER", "MONTHLY_BOTH"] }
+                    : planType,
+              }
+            : {}),
+        },
       };
     }
 
@@ -80,16 +95,19 @@ export async function GET(req: NextRequest) {
       };
     }
 
-    // Fetch providers with relations
     const providers = await prisma.providerProfile.findMany({
       where: whereClause,
+      take: 100,
       include: {
         serviceAreas: true,
         mealPlans: {
           where: { isActive: true },
         },
         menus: {
-          where: { date: todayDate },
+          where: {
+            date: todayDate,
+            status: { in: ["PUBLISHED", "SOLD_OUT"] },
+          },
           include: { items: true },
         },
         reviews: {
@@ -99,20 +117,17 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    // Format results with computed aggregates
     let results = providers.map((provider) => {
-      // Calculate rating
       const reviewCount = provider.reviews.length;
       const averageRating =
         reviewCount > 0
           ? Number((provider.reviews.reduce((acc, r) => acc + r.overallRating, 0) / reviewCount).toFixed(1))
           : 0;
 
-      // Find lowest starting price across plans & menus
       const planPrices = provider.mealPlans.map((p) => p.effectiveCostPerMealMinor || p.priceMinor);
       const menuPrices = provider.menus.map((m) => m.priceMinor);
       const allPrices = [...planPrices, ...menuPrices];
-      const startingPriceMinor = allPrices.length > 0 ? Math.min(...allPrices) : 10000;
+      const startingPriceMinor = allPrices.length > 0 ? Math.min(...allPrices) : 0;
 
       const hasTrialAvailable = provider.mealPlans.some((p) => p.hasTrial);
       const hasTodayMenu = provider.menus.some((m) => m.status === "PUBLISHED");
@@ -139,6 +154,8 @@ export async function GET(req: NextRequest) {
         dinnerCutoffTime: provider.dinnerCutoffTime,
         lunchDeliveryWindow: provider.lunchDeliveryWindow,
         dinnerDeliveryWindow: provider.dinnerDeliveryWindow,
+        isTemporarilyClosed: provider.isTemporarilyClosed,
+        closureNotice: provider.closureNotice,
         verifiedBadge: provider.verifiedBadge,
         profileImage: provider.profileImage,
         coverImage: provider.coverImage,
@@ -173,24 +190,18 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    // Post-query filtering for price range and rating
     if (minPrice !== undefined) {
-      results = results.filter((p) => p.startingPriceMinor >= minPrice);
+      results = results.filter((p) => p.startingPriceMinor > 0 && p.startingPriceMinor >= minPrice);
     }
     if (maxPrice !== undefined) {
-      results = results.filter((p) => p.startingPriceMinor <= maxPrice);
+      results = results.filter((p) => p.startingPriceMinor > 0 && p.startingPriceMinor <= maxPrice);
     }
     if (minRating !== undefined && minRating > 0) {
       results = results.filter((p) => p.averageRating >= minRating);
     }
-    if (planType) {
-      // plan filtering
-      // Can refine if provider has that plan type
-    }
 
-    // Sorting
     if (sortBy === "price_asc") {
-      results.sort((a, b) => a.startingPriceMinor - b.startingPriceMinor);
+      results.sort((a, b) => (a.startingPriceMinor || Number.MAX_SAFE_INTEGER) - (b.startingPriceMinor || Number.MAX_SAFE_INTEGER));
     } else if (sortBy === "price_desc") {
       results.sort((a, b) => b.startingPriceMinor - a.startingPriceMinor);
     } else if (sortBy === "rating") {
@@ -198,7 +209,6 @@ export async function GET(req: NextRequest) {
     } else if (sortBy === "updated") {
       results.sort((a, b) => (b.hasTodayMenu ? 1 : 0) - (a.hasTodayMenu ? 1 : 0));
     } else {
-      // Relevance: verified first, has today's menu, higher rating
       results.sort((a, b) => {
         if (a.verifiedBadge !== b.verifiedBadge) return a.verifiedBadge ? -1 : 1;
         if (a.hasTodayMenu !== b.hasTodayMenu) return a.hasTodayMenu ? -1 : 1;

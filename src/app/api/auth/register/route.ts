@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
           ? {
               customerProfile: {
                 create: {
-                  preferredCity: "Pune",
+                  preferredCity: process.env.NEXT_PUBLIC_DEFAULT_CITY || "Surat",
                 },
               },
             }

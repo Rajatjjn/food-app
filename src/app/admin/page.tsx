@@ -35,10 +35,12 @@ import {
   Eye,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/formatters";
+import { useUIFeedback } from "@/components/ui-feedback";
 
 function AdminDashboardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { toast, confirm } = useUIFeedback();
 
   const [stats, setStats] = useState<any>(null);
   const [cityDistribution, setCityDistribution] = useState<any[]>([]);
@@ -212,7 +214,7 @@ function AdminDashboardContent() {
       fetchAdminData();
       setTimeout(() => setFeedback(null), 3000);
     } catch (err: any) {
-      alert(err.message);
+      toast.error(err.message || "Action failed");
     } finally {
       setActionLoading(null);
     }
@@ -221,7 +223,13 @@ function AdminDashboardContent() {
   const handleToggleUserStatus = async (userId: string, currentStatus: boolean, name: string) => {
     const nextStatus = !currentStatus;
     const actionLabel = nextStatus ? "activate" : "suspend";
-    if (!confirm(`Are you sure you want to ${actionLabel} account for ${name}?`)) return;
+    const accepted = await confirm({
+      title: `${nextStatus ? "Activate" : "Suspend"} user account?`,
+      message: `Are you sure you want to ${actionLabel} the account for ${name}?`,
+      confirmLabel: nextStatus ? "Activate" : "Suspend",
+      tone: nextStatus ? "default" : "danger",
+    });
+    if (!accepted) return;
 
     try {
       const res = await fetch("/api/admin/users", {
@@ -237,12 +245,13 @@ function AdminDashboardContent() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to update user");
 
+      toast.success(data.message);
       setFeedback(data.message);
       fetchUsers();
       fetchAdminData();
       setTimeout(() => setFeedback(null), 3000);
     } catch (err: any) {
-      alert(err.message);
+      toast.error(err.message || "Failed to update user");
     }
   };
 
@@ -291,23 +300,33 @@ function AdminDashboardContent() {
       fetchLocations();
       setTimeout(() => setFeedback(null), 3000);
     } catch (err: any) {
-      alert(err.message);
+      toast.error(err.message || "Failed to add location");
     } finally {
       setLocationSubmitting(false);
     }
   };
 
   const handleDeleteLocation = async (id: string, name: string) => {
-    if (!confirm(`Are you sure you want to delete ${name}?`)) return;
+    const accepted = await confirm({
+      title: "Delete location?",
+      message: `Are you sure you want to delete ${name}?`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!accepted) return;
     try {
       const res = await fetch(`/api/locations?id=${id}`, { method: "DELETE" });
       if (res.ok) {
+        toast.success(`Deleted ${name}`);
         setFeedback(`Deleted ${name}`);
         fetchLocations();
         setTimeout(() => setFeedback(null), 3000);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.error || `Failed to delete ${name}`);
       }
-    } catch (e) {
-      console.error(e);
+    } catch {
+      toast.error("Network error while deleting location");
     }
   };
 
@@ -660,6 +679,7 @@ function AdminDashboardContent() {
                     <Link
                       href={`/tiffins/${prov.slug}`}
                       target="_blank"
+                      rel="noopener noreferrer"
                       className="p-2 rounded-xl bg-stone-100 text-stone-600 hover:text-stone-900"
                       title="Preview Listing"
                     >

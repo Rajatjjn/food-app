@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSessionUser, hashPassword, comparePassword, signToken, COOKIE_NAME } from "@/lib/auth";
+import { getSessionUser, hashPassword, signToken, COOKIE_NAME } from "@/lib/auth";
 import { providerOnboardingSchema } from "@/lib/validations";
+import { generateRefNo } from "@/lib/api-utils";
+import { getStateForCity } from "@/lib/india-locations";
+
+const DEFAULT_PROFILE_IMAGE =
+  "https://images.unsplash.com/photo-1556910103-1c02745aae4d?w=600&auto=format&fit=crop&q=80";
+const DEFAULT_COVER_IMAGE =
+  "https://images.unsplash.com/photo-1613292443284-8d10ef9383fe?w=1200&auto=format&fit=crop&q=80";
 
 export async function POST(req: NextRequest) {
   try {
@@ -13,202 +20,210 @@ export async function POST(req: NextRequest) {
     }
 
     const data = parsed.data;
+    const sessionUser = await getSessionUser();
 
-    // Check if user is already authenticated
-    let user = await getSessionUser();
-    let newlyCreatedToken: string | null = null;
-
-    if (!user) {
-      // Unauthenticated visitor: account fields are required
-      const { accountEmail, accountPassword, accountName } = data;
-
-      if (!accountEmail || !accountPassword) {
+    if (!sessionUser) {
+      if (!data.accountEmail || !data.accountPassword) {
         return NextResponse.json(
           { error: "Please enter an account email and password to create your kitchen profile, or sign in first." },
           { status: 401 }
         );
       }
 
-      // Check if user with this email already exists
       const existingUser = await prisma.user.findUnique({
-        where: { email: accountEmail.toLowerCase() },
+        where: { email: data.accountEmail.toLowerCase() },
+        select: { id: true },
       });
 
       if (existingUser) {
-        const isMatch = await comparePassword(accountPassword, existingUser.passwordHash);
-        if (!isMatch) {
-          return NextResponse.json(
-            { error: "An account with this email already exists with a different password. Please sign in first." },
-            { status: 400 }
-          );
-        }
-        user = existingUser as any;
-      } else {
-        const passwordHash = await hashPassword(accountPassword);
-        user = await prisma.user.create({
-          data: {
-            email: accountEmail.toLowerCase(),
-            passwordHash,
-            name: accountName || data.businessName,
-            phone: data.contactPhone,
-            role: "PROVIDER",
-          },
-          select: {
-            id: true,
-            email: true,
-            name: true,
-            phone: true,
-            role: true,
-            isActive: true,
-          },
-        }) as any;
+        return NextResponse.json(
+          { error: "An account with this email already exists. Please sign in first to register your kitchen." },
+          { status: 409 }
+        );
       }
+    }
 
-      // Generate session token
-      newlyCreatedToken = signToken({
-        userId: user!.id,
-        email: user!.email,
-        name: user!.name,
-        role: "PROVIDER",
+    if (sessionUser) {
+      const existingProfile = await prisma.providerProfile.findUnique({
+        where: { userId: sessionUser.id },
+        select: { id: true, status: true },
       });
+
+      if (existingProfile && (existingProfile.status === "SUSPENDED" || existingProfile.status === "REJECTED")) {
+        return NextResponse.json(
+          { error: "Your previous kitchen application was suspended or rejected. Please contact support." },
+          { status: 403 }
+        );
+      }
+      if (existingProfile && existingProfile.status === "APPROVED") {
+        return NextResponse.json(
+          { error: "Your kitchen is already approved. Use your Provider Dashboard to edit details." },
+          { status: 409 }
+        );
+      }
     }
 
-    if (!user) {
-      return NextResponse.json({ error: "Unable to identify or create user account." }, { status: 400 });
-    }
-
-    // Ensure role is elevated to PROVIDER
-    if (user.role !== "PROVIDER" && user.role !== "ADMIN") {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { role: "PROVIDER" },
-      });
-    }
-
-    // Generate unique slug
     const baseSlug = data.businessName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/(^-|-$)/g, "");
-    const randomSuffix = Math.floor(100 + Math.random() * 900);
-    const slug = `${baseSlug || "kitchen"}-${randomSuffix}`;
+    const slug = `${baseSlug || "kitchen"}-${generateRefNo("K", false).slice(2).toLowerCase()}`;
 
-    // Upsert provider profile (in case user already had a draft)
-    const existingProfile = await prisma.providerProfile.findUnique({
-      where: { userId: user.id },
-    });
+    const passwordHash =
+      !sessionUser && data.accountPassword ? await hashPassword(data.accountPassword) : null;
 
-    let profile;
-    if (existingProfile) {
-      profile = await prisma.providerProfile.update({
-        where: { id: existingProfile.id },
-        data: {
-          businessName: data.businessName,
-          businessType: data.businessType,
-          description: data.description,
-          contactPhone: data.contactPhone,
-          whatsappNumber: data.whatsappNumber,
+    const result = await prisma.$transaction(async (tx) => {
+      let activeUser: { id: string; email: string; name: string; role: string };
+
+      if (!sessionUser) {
+        activeUser = await tx.user.create({
+          data: {
+            email: data.accountEmail!.toLowerCase(),
+            passwordHash: passwordHash!,
+            name: data.accountName || data.businessName,
+            phone: data.contactPhone,
+            role: "PROVIDER",
+          },
+          select: { id: true, email: true, name: true, role: true },
+        });
+      } else {
+        activeUser = sessionUser;
+        if (sessionUser.role !== "PROVIDER" && sessionUser.role !== "ADMIN") {
+          activeUser = await tx.user.update({
+            where: { id: sessionUser.id },
+            data: { role: "PROVIDER" },
+            select: { id: true, email: true, name: true, role: true },
+          });
+        }
+      }
+
+      const existingProfile = await tx.providerProfile.findUnique({
+        where: { userId: activeUser.id },
+        select: { id: true },
+      });
+
+      const safeProfileImage = data.profileImage || DEFAULT_PROFILE_IMAGE;
+      const safeCoverImage = data.coverImage || DEFAULT_COVER_IMAGE;
+
+      const profile = existingProfile
+        ? await tx.providerProfile.update({
+            where: { id: existingProfile.id },
+            data: {
+              businessName: data.businessName,
+              businessType: data.businessType,
+              description: data.description,
+              contactPhone: data.contactPhone,
+              whatsappNumber: data.whatsappNumber,
+              city: data.city,
+              locality: data.locality,
+              pincode: data.pincode,
+              fullAddress: data.fullAddress || "",
+              deliveryRadiusKm: data.deliveryRadiusKm,
+              isVegetarianOnly: data.isVegetarianOnly,
+              dietaryCategories: JSON.stringify(data.dietaryCategories),
+              operatesLunch: data.operatesLunch,
+              operatesDinner: data.operatesDinner,
+              lunchCutoffTime: data.lunchCutoffTime,
+              dinnerCutoffTime: data.dinnerCutoffTime,
+              profileImage: safeProfileImage,
+              coverImage: safeCoverImage,
+            },
+          })
+        : await tx.providerProfile.create({
+            data: {
+              userId: activeUser.id,
+              businessName: data.businessName,
+              slug,
+              businessType: data.businessType,
+              description: data.description,
+              contactPhone: data.contactPhone,
+              whatsappNumber: data.whatsappNumber,
+              city: data.city,
+              locality: data.locality,
+              pincode: data.pincode,
+              fullAddress: data.fullAddress || "",
+              deliveryRadiusKm: data.deliveryRadiusKm,
+              isVegetarianOnly: data.isVegetarianOnly,
+              dietaryCategories: JSON.stringify(data.dietaryCategories),
+              operatesLunch: data.operatesLunch,
+              operatesDinner: data.operatesDinner,
+              lunchCutoffTime: data.lunchCutoffTime,
+              dinnerCutoffTime: data.dinnerCutoffTime,
+              status: "PENDING",
+              verifiedBadge: false,
+              profileImage: safeProfileImage,
+              coverImage: safeCoverImage,
+            },
+          });
+
+      // Only create location if missing; never overwrite or reactivate admin-managed locations
+      await tx.location.upsert({
+        where: {
+          city_locality: { city: data.city, locality: data.locality },
+        },
+        update: {},
+        create: {
           city: data.city,
           locality: data.locality,
           pincode: data.pincode,
-          fullAddress: data.fullAddress || "",
-          deliveryRadiusKm: data.deliveryRadiusKm,
-          isVegetarianOnly: data.isVegetarianOnly,
-          dietaryCategories: JSON.stringify(data.dietaryCategories),
-          operatesLunch: data.operatesLunch,
-          operatesDinner: data.operatesDinner,
-          lunchCutoffTime: data.lunchCutoffTime,
-          dinnerCutoffTime: data.dinnerCutoffTime,
-          status: "PENDING",
+          state: getStateForCity(data.city),
+          isActive: false,
         },
       });
-    } else {
-      profile = await prisma.providerProfile.create({
-        data: {
-          userId: user.id,
-          businessName: data.businessName,
-          slug,
-          businessType: data.businessType,
-          description: data.description,
-          contactPhone: data.contactPhone,
-          whatsappNumber: data.whatsappNumber,
-          city: data.city,
-          locality: data.locality,
-          pincode: data.pincode,
-          fullAddress: data.fullAddress || "",
-          deliveryRadiusKm: data.deliveryRadiusKm,
-          isVegetarianOnly: data.isVegetarianOnly,
-          dietaryCategories: JSON.stringify(data.dietaryCategories),
-          operatesLunch: data.operatesLunch,
-          operatesDinner: data.operatesDinner,
-          lunchCutoffTime: data.lunchCutoffTime,
-          dinnerCutoffTime: data.dinnerCutoffTime,
-          status: "PENDING", // Pending verification until Admin approves
-          verifiedBadge: false,
-          profileImage: body.profileImage || "https://images.unsplash.com/photo-1556910103-1c02745aae4d?w=600&auto=format&fit=crop&q=80",
-          coverImage: body.coverImage || "https://images.unsplash.com/photo-1613292443284-8d10ef9383fe?w=1200&auto=format&fit=crop&q=80",
-        },
-      });
-    }
 
-    // Auto-register locality and city in global Location directory
-    await prisma.location.upsert({
-      where: {
-        city_locality: { city: data.city.trim(), locality: data.locality.trim() },
-      },
-      update: { pincode: data.pincode.trim(), isActive: true },
-      create: {
-        city: data.city.trim(),
-        locality: data.locality.trim(),
-        pincode: data.pincode.trim(),
-        state: "India",
-        isActive: true,
-      },
+      const existingArea = await tx.providerServiceArea.findFirst({
+        where: { providerId: profile.id, locality: data.locality },
+        select: { id: true },
+      });
+
+      if (!existingArea) {
+        await tx.providerServiceArea.create({
+          data: {
+            providerId: profile.id,
+            locality: data.locality,
+            pincode: data.pincode,
+            deliveryFeeMinor: 0,
+            minOrderMinor: 10000,
+            estimatedDeliveryMin: 30,
+          },
+        });
+      }
+
+      const admins = await tx.user.findMany({
+        where: { role: "ADMIN" },
+        select: { id: true },
+      });
+      if (admins.length > 0) {
+        await tx.notification.createMany({
+          data: admins.map((admin) => ({
+            userId: admin.id,
+            title: "New Provider Application",
+            message: `${data.businessName} in ${data.locality}, ${data.city} submitted an application.`,
+            link: "/admin",
+            type: "VERIFICATION",
+          })),
+        });
+      }
+
+      return { activeUser, profile };
     });
-
-    // Add or update primary service area
-    const existingArea = await prisma.providerServiceArea.findFirst({
-      where: { providerId: profile.id, locality: data.locality },
-    });
-
-    if (!existingArea) {
-      await prisma.providerServiceArea.create({
-        data: {
-          providerId: profile.id,
-          locality: data.locality,
-          pincode: data.pincode,
-          deliveryFeeMinor: 0,
-          minOrderMinor: 10000,
-          estimatedDeliveryMin: 30,
-        },
-      });
-    }
-
-    // Notify admins of new application
-    const admins = await prisma.user.findMany({ where: { role: "ADMIN" } });
-    for (const admin of admins) {
-      await prisma.notification.create({
-        data: {
-          userId: admin.id,
-          title: "New Provider Application",
-          message: `${data.businessName} in ${data.locality}, ${data.city} submitted an application.`,
-          link: "/admin",
-          type: "VERIFICATION",
-        },
-      });
-    }
 
     const response = NextResponse.json({
       success: true,
-      profile,
+      profile: result.profile,
       message: "Application submitted! Our team will review and approve your kitchen shortly.",
     });
 
-    // If an account was created or authenticated during this flow, set the session cookie
-    if (newlyCreatedToken) {
+    if (!sessionUser) {
+      const token = signToken({
+        userId: result.activeUser.id,
+        email: result.activeUser.email,
+        name: result.activeUser.name,
+        role: "PROVIDER",
+      });
       response.cookies.set({
         name: COOKIE_NAME,
-        value: newlyCreatedToken,
+        value: token,
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
         sameSite: "lax",
@@ -218,11 +233,11 @@ export async function POST(req: NextRequest) {
     }
 
     return response;
-  } catch (error: any) {
+  } catch (error) {
     console.error("Onboarding error:", error);
     return NextResponse.json(
-      { error: error?.message || "Failed to submit provider onboarding" },
-      { status: 400 }
+      { error: "Failed to submit provider onboarding" },
+      { status: 500 }
     );
   }
 }

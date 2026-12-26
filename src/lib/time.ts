@@ -122,13 +122,26 @@ export function evaluateMenuFreshness(
 }
 
 /**
- * Human friendly date format (e.g., "Friday, 23 Oct")
+ * Adds days to a YYYY-MM-DD date string safely in UTC (no DST/local shift).
+ */
+export function addDaysToDateString(dateStr: string, days: number): string {
+  const [year, month, day] = dateStr.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + days));
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(date.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Human friendly date format (e.g., "Fri, 23 Oct") in APP_TIMEZONE.
  */
 export function formatFriendlyDate(dateStr: string): string {
   try {
     const [year, month, day] = dateStr.split("-").map(Number);
-    const date = new Date(year, month - 1, day);
+    const date = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
     return date.toLocaleDateString("en-IN", {
+      timeZone: APP_TIMEZONE,
       weekday: "short",
       day: "numeric",
       month: "short",

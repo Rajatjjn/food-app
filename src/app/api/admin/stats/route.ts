@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
 import { getBusinessDateString } from "@/lib/time";
+import { handleAuthError } from "@/lib/api-utils";
 
 export async function GET() {
   try {
@@ -22,6 +23,7 @@ export async function GET() {
       activeSubscriptions,
       cancelledOrders,
       ordersAgg,
+      deliveredOrdersAgg,
       totalTrialRequests,
       pendingTrialRequests,
       totalEnquiries,
@@ -43,6 +45,11 @@ export async function GET() {
       prisma.mealSubscription.count({ where: { status: "ACTIVE" } }),
       prisma.order.count({ where: { status: "CANCELLED" } }),
       prisma.order.aggregate({
+        where: { status: { not: "CANCELLED" } },
+        _sum: { totalAmountMinor: true },
+      }),
+      prisma.order.aggregate({
+        where: { status: "DELIVERED" },
         _sum: { totalAmountMinor: true },
       }),
       prisma.trialRequest.count(),
@@ -69,6 +76,7 @@ export async function GET() {
     ]);
 
     const totalRevenueMinor = ordersAgg._sum.totalAmountMinor || 0;
+    const deliveredRevenueMinor = deliveredOrdersAgg._sum.totalAmountMinor || 0;
 
     const cityDistribution = cityProvidersRaw.map((item) => ({
       city: item.city,
@@ -89,6 +97,7 @@ export async function GET() {
         activeSubscriptions,
         cancelledOrders,
         totalRevenueMinor,
+        deliveredRevenueMinor,
         totalTrialRequests,
         pendingTrialRequests,
         totalEnquiries,
@@ -100,10 +109,9 @@ export async function GET() {
       recentAuditLogs,
       todayDate,
     });
-  } catch (error: any) {
-    if (error.message === "UNAUTHORIZED" || error.message === "FORBIDDEN") {
-      return NextResponse.json({ error: "Access denied" }, { status: 403 });
-    }
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
     console.error("Admin stats error:", error);
     return NextResponse.json({ error: "Failed to fetch platform metrics" }, { status: 500 });
   }

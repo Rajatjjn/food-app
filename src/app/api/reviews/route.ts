@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
-import { reviewSchema } from "@/lib/validations";
+import { reviewSchema, reviewUpdateSchema } from "@/lib/validations";
+import { handleAuthError } from "@/lib/api-utils";
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,28 +17,39 @@ export async function POST(req: NextRequest) {
     const { providerId, overallRating, tasteRating, quantityRating, packagingRating, punctualityRating, comment } =
       parsed.data;
 
-    // Check if user already reviewed this provider
+    const provider = await prisma.providerProfile.findUnique({
+      where: { id: providerId },
+      select: { id: true, status: true },
+    });
+
+    if (!provider || provider.status !== "APPROVED") {
+      return NextResponse.json({ error: "Provider not found." }, { status: 404 });
+    }
+
     const existingReview = await prisma.review.findFirst({
-      where: {
-        providerId,
-        customerId: user.id,
-      },
+      where: { providerId, customerId: user.id },
     });
 
     if (existingReview) {
       return NextResponse.json({ error: "You have already reviewed this provider." }, { status: 400 });
     }
 
-    // Check if customer had an accepted trial or order with this provider for verified badge
+    // Only count non-cancelled orders and authenticated customer's accepted/completed trials
     const hasOrder = await prisma.order.findFirst({
-      where: { customer: { userId: user.id }, providerId },
+      where: {
+        customer: { userId: user.id },
+        providerId,
+        status: { not: "CANCELLED" },
+      },
+      select: { id: true },
     });
     const hasAcceptedTrial = await prisma.trialRequest.findFirst({
       where: {
         providerId,
         status: { in: ["ACCEPTED", "COMPLETED"] },
-        OR: [{ customer: { userId: user.id } }, { customerPhone: user.phone || "" }],
+        customer: { userId: user.id },
       },
+      select: { id: true },
     });
 
     const isVerifiedPurchase = Boolean(hasOrder || hasAcceptedTrial);
@@ -62,10 +74,9 @@ export async function POST(req: NextRequest) {
       review,
       message: "Thank you! Your review has been published.",
     });
-  } catch (error: any) {
-    if (error.message === "UNAUTHORIZED") {
-      return NextResponse.json({ error: "Please log in to submit a review." }, { status: 401 });
-    }
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
     console.error("Create review error:", error);
     return NextResponse.json({ error: "Failed to submit review" }, { status: 500 });
   }
@@ -74,13 +85,15 @@ export async function POST(req: NextRequest) {
 // Provider response or report
 export async function PATCH(req: NextRequest) {
   try {
-    const user = await requireAuth(["PROVIDER", "ADMIN"]);
+    const user = await requireAuth();
     const body = await req.json();
-    const { reviewId, providerReply, reportReason } = body;
+    const parsed = reviewUpdateSchema.safeParse(body);
 
-    if (!reviewId) {
-      return NextResponse.json({ error: "reviewId is required" }, { status: 400 });
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
     }
+
+    const { reviewId, providerReply, reportReason } = parsed.data;
 
     const review = await prisma.review.findUnique({
       where: { id: reviewId },
@@ -90,8 +103,10 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Review not found" }, { status: 404 });
     }
 
-    // If provider is replying
     if (providerReply) {
+      if (user.role !== "PROVIDER" && user.role !== "ADMIN") {
+        return NextResponse.json({ error: "Forbidden: Only providers or admins can reply." }, { status: 403 });
+      }
       if (user.role === "PROVIDER" && review.providerId !== user.providerProfile?.id) {
         return NextResponse.json({ error: "Forbidden: Not your review to reply to" }, { status: 403 });
       }
@@ -107,22 +122,37 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ success: true, review: updated, message: "Reply posted successfully!" });
     }
 
-    // If reporting a review
     if (reportReason) {
-      await prisma.reviewReport.create({
-        data: {
-          reviewId,
-          reportedByUserId: user.id,
-          reason: reportReason,
-          status: "PENDING",
-        },
+      const existingReport = await prisma.reviewReport.findFirst({
+        where: { reviewId, reportedByUserId: user.id },
+      });
+      if (existingReport) {
+        return NextResponse.json({ error: "You have already reported this review." }, { status: 409 });
+      }
+
+      await prisma.$transaction(async (tx) => {
+        await tx.reviewReport.create({
+          data: {
+            reviewId,
+            reportedByUserId: user.id,
+            reason: reportReason,
+            status: "PENDING",
+          },
+        });
+        await tx.review.update({
+          where: { id: reviewId },
+          data: { status: "REPORTED" },
+        });
       });
 
       return NextResponse.json({ success: true, message: "Review reported to admin for moderation." });
     }
 
     return NextResponse.json({ error: "No action provided" }, { status: 400 });
-  } catch (error: any) {
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
+    console.error("Update review error:", error);
     return NextResponse.json({ error: "Failed to update review" }, { status: 500 });
   }
 }

@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { UtensilsCrossed, AlertCircle, ArrowRight, ShieldCheck, ChefHat, User } from "lucide-react";
 
+const SHOW_DEMO_LOGINS = process.env.NEXT_PUBLIC_ENABLE_DEMO_LOGINS === "true";
+
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -108,38 +110,40 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Quick Demo Logins for Pair Programming Evaluation */}
-          <div className="pt-4 border-t border-stone-100 space-y-2">
-            <span className="text-[10px] uppercase font-bold text-stone-400 block text-center">
-              Quick Demo Accounts
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => handleQuickDemo("rahul@gmail.com", "customer123")}
-                className="p-2 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200 text-center transition-colors"
-              >
-                <User className="w-3.5 h-3.5 text-emerald-600 mx-auto mb-0.5" />
-                <span className="text-[10px] font-semibold text-stone-700 block">Customer</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickDemo("anita@annapurna.com", "provider123")}
-                className="p-2 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200 text-center transition-colors"
-              >
-                <ChefHat className="w-3.5 h-3.5 text-brand-600 mx-auto mb-0.5" />
-                <span className="text-[10px] font-semibold text-stone-700 block">Provider</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickDemo("admin@tiffinfinder.com", "admin123")}
-                className="p-2 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200 text-center transition-colors"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-purple-600 mx-auto mb-0.5" />
-                <span className="text-[10px] font-semibold text-stone-700 block">Admin</span>
-              </button>
+          {/* Quick Demo Logins (explicitly gated by NEXT_PUBLIC_ENABLE_DEMO_LOGINS=true) */}
+          {SHOW_DEMO_LOGINS && (
+            <div className="pt-4 border-t border-stone-100 space-y-2">
+              <span className="text-[10px] uppercase font-bold text-stone-400 block text-center">
+                Quick Demo Accounts (Staging Only)
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleQuickDemo("rahul@gmail.com", "customer123")}
+                  className="p-2 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200 text-center transition-colors"
+                >
+                  <User className="w-3.5 h-3.5 text-emerald-600 mx-auto mb-0.5" />
+                  <span className="text-[10px] font-semibold text-stone-700 block">Customer</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleQuickDemo("anita@annapurna.com", "provider123")}
+                  className="p-2 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200 text-center transition-colors"
+                >
+                  <ChefHat className="w-3.5 h-3.5 text-brand-600 mx-auto mb-0.5" />
+                  <span className="text-[10px] font-semibold text-stone-700 block">Provider</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleQuickDemo("admin@tiffinfinder.com", "admin123")}
+                  className="p-2 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200 text-center transition-colors"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-purple-600 mx-auto mb-0.5" />
+                  <span className="text-[10px] font-semibold text-stone-700 block">Admin</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="text-center text-xs text-stone-500">
             Don't have an account?{" "}

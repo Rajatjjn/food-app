@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
+import { favouriteToggleSchema } from "@/lib/validations";
+import { handleAuthError } from "@/lib/api-utils";
 
 export async function GET() {
   try {
@@ -10,7 +12,10 @@ export async function GET() {
     }
 
     const favourites = await prisma.favourite.findMany({
-      where: { customerId: user.customerProfile.id },
+      where: {
+        customerId: user.customerProfile.id,
+        provider: { status: "APPROVED" },
+      },
       include: {
         provider: {
           select: {
@@ -30,10 +35,10 @@ export async function GET() {
     });
 
     return NextResponse.json({ favourites });
-  } catch (error: any) {
-    if (error.message === "UNAUTHORIZED") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
+    console.error("Fetch favourites error:", error);
     return NextResponse.json({ error: "Failed to fetch favourites" }, { status: 500 });
   }
 }
@@ -45,12 +50,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Customer profile required" }, { status: 400 });
     }
 
-    const { providerId } = await req.json();
-    if (!providerId) {
-      return NextResponse.json({ error: "providerId is required" }, { status: 400 });
+    const body = await req.json();
+    const parsed = favouriteToggleSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
     }
 
-    // Toggle favourite
+    const { providerId } = parsed.data;
+
+    const provider = await prisma.providerProfile.findUnique({
+      where: { id: providerId },
+      select: { id: true, status: true },
+    });
+    if (!provider || provider.status !== "APPROVED") {
+      return NextResponse.json({ error: "Provider not found" }, { status: 404 });
+    }
+
     const existing = await prisma.favourite.findUnique({
       where: {
         customerId_providerId: {
@@ -65,19 +80,19 @@ export async function POST(req: NextRequest) {
         where: { id: existing.id },
       });
       return NextResponse.json({ isFavourited: false, message: "Removed from favourites" });
-    } else {
-      await prisma.favourite.create({
-        data: {
-          customerId: user.customerProfile.id,
-          providerId,
-        },
-      });
-      return NextResponse.json({ isFavourited: true, message: "Added to favourites!" });
     }
-  } catch (error: any) {
-    if (error.message === "UNAUTHORIZED") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+
+    await prisma.favourite.create({
+      data: {
+        customerId: user.customerProfile.id,
+        providerId,
+      },
+    });
+    return NextResponse.json({ isFavourited: true, message: "Added to favourites!" });
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
+    console.error("Toggle favourite error:", error);
     return NextResponse.json({ error: "Failed to toggle favourite" }, { status: 500 });
   }
 }

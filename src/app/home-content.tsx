@@ -19,6 +19,7 @@ import {
 import { useCity } from "@/lib/city-context";
 import { getLocalitiesForCity } from "@/lib/india-locations";
 import { ProviderCard, ProviderCardData } from "@/components/provider-card";
+import { getBusinessDateString } from "@/lib/time";
 
 interface HomeContentProps {
   isPreview?: boolean;
@@ -33,7 +34,7 @@ export function HomeContent({ isPreview = false, userRole }: HomeContentProps) {
   const [cityProviders, setCityProviders] = useState<ProviderCardData[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const todayDate = new Date().toISOString().split("T")[0];
+  const todayDate = getBusinessDateString(0);
 
   // Fetch providers whenever selectedCity changes with race-condition protection
   useEffect(() => {
@@ -97,21 +98,22 @@ export function HomeContent({ isPreview = false, userRole }: HomeContentProps) {
       )}
 
       {/* Hero Section with Immediate Global City Reactivity */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-amber-50/70 via-amber-50/20 to-transparent pt-12 pb-20 border-b border-stone-200/50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <section className="relative overflow-hidden bg-gradient-to-b from-amber-50/90 via-orange-50/30 to-transparent pt-14 pb-20 border-b border-stone-200/50">
+        <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[720px] h-[360px] rounded-full bg-gradient-to-r from-brand-200/35 via-amber-200/30 to-orange-200/30 blur-3xl" />
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-3xl mx-auto text-center space-y-6">
             {/* Location Pill */}
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-100/80 border border-amber-300 text-amber-900 text-xs font-semibold animate-fadeIn">
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/90 backdrop-blur-xs border border-amber-200 shadow-xs text-amber-900 text-xs font-semibold">
               <Sparkles className="w-3.5 h-3.5 text-brand-600" />
               <span>
-                Verified Home Kitchens in <strong className="text-stone-900 font-bold">{selectedCity}</strong>
+                Verified Home Kitchens in <strong className="text-stone-900 font-extrabold">{selectedCity}</strong>
               </span>
             </div>
 
             {/* Main Headline */}
-            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold text-stone-900 tracking-tight leading-tight">
+            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold text-stone-900 tracking-tight leading-[1.08]">
               Home-Cooked Tiffins in{" "}
-              <span className="text-brand-600 underline decoration-amber-400 decoration-wavy">
+              <span className="bg-gradient-to-r from-brand-600 to-amber-500 bg-clip-text text-transparent">
                 {selectedCity}
               </span>
               .
@@ -122,24 +124,32 @@ export function HomeContent({ isPreview = false, userRole }: HomeContentProps) {
               Find hygienic daily tiffins, check today&apos;s live menu, customize spice & dietary preferences, and connect directly with verified home cooks in {selectedCity}.
             </p>
 
-            {/* Prominent Search Card Synchronized with Selected City */}
-            <div className="mt-8 p-3 sm:p-4 rounded-2xl bg-white shadow-floating border border-stone-200">
-              <form action="/tiffins" method="GET" className="flex flex-col sm:flex-row gap-3">
-                <input type="hidden" name="city" value={selectedCity} />
-                <div className="flex-1 flex items-center gap-3 px-4 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-stone-800">
+            {/* Prominent Search Card Synchronized with Top-Bar City */}
+            <div className="mt-8 p-3 sm:p-4 rounded-3xl bg-white/95 backdrop-blur-xs shadow-floating border border-stone-200/90">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const params = new URLSearchParams();
+                  params.set("city", selectedCity);
+                  if (searchQuery.trim()) params.set("q", searchQuery.trim());
+                  router.push(`/tiffins?${params.toString()}`);
+                }}
+                className="flex flex-col sm:flex-row gap-3"
+              >
+                <div className="flex-1 flex items-center gap-3 px-4 py-3 rounded-2xl bg-stone-50 border border-stone-200 focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-500/15 transition-all text-stone-800">
                   <MapPin className="w-5 h-5 text-brand-600 shrink-0" />
                   <input
                     type="text"
                     name="q"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={`Enter area or locality in ${selectedCity} (e.g. ${sampleAreasText})`}
+                    placeholder={`Search area or dish in ${selectedCity} (e.g. ${sampleAreasText})`}
                     className="w-full bg-transparent border-none outline-none text-sm placeholder:text-stone-400 font-medium"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="px-6 py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shadow-xs transition-all flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+                  className="px-6 py-3 rounded-2xl bg-gradient-to-r from-brand-600 to-orange-500 hover:from-brand-700 hover:to-orange-600 text-white font-bold text-sm shadow-sm transition-all flex items-center justify-center gap-2 shrink-0 cursor-pointer"
                 >
                   <Search className="w-4 h-4" />
                   <span>Find Tiffins in {selectedCity}</span>
@@ -360,7 +370,7 @@ export function HomeContent({ isPreview = false, userRole }: HomeContentProps) {
                 List Your Kitchen in {selectedCity}
               </Link>
               <Link
-                href="/support"
+                href="/contact"
                 className="px-4 py-2 rounded-xl bg-white hover:bg-stone-50 text-stone-700 font-semibold text-xs border border-stone-200 transition-all"
               >
                 Request Service in {selectedCity}

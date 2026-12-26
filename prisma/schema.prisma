@@ -26,7 +26,6 @@ model User {
   auditLogs        AuditLog[]
   supportTickets   SupportTicket[]
 
-  @@index([email])
   @@index([role])
 }
 
@@ -34,7 +33,7 @@ model CustomerProfile {
   id                  String   @id @default(uuid())
   userId              String   @unique
   user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  preferredCity       String   @default("Pune")
+  preferredCity       String   @default("Surat")
   preferredLocality   String?
   dietaryPreferences  String?  // JSON array string e.g. ["VEGETARIAN", "JAIN"]
   notes               String?
@@ -61,7 +60,7 @@ model ProviderProfile {
   whatsappNumber       String
   profileImage         String?
   coverImage           String?
-  city                 String   @default("Pune")
+  city                 String   @default("Surat")
   locality             String
   pincode              String
   fullAddress          String?
@@ -80,7 +79,7 @@ model ProviderProfile {
   weeklyOperatingDays  String   @default("[\"MON\",\"TUE\",\"WED\",\"THU\",\"FRI\",\"SAT\",\"SUN\"]")
   isTemporarilyClosed  Boolean  @default(false)
   closureNotice        String?
-  status               String   @default("APPROVED") // PENDING, APPROVED, REJECTED, SUSPENDED
+  status               String   @default("PENDING") // PENDING, APPROVED, REJECTED, SUSPENDED
   verifiedBadge        Boolean  @default(false)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
@@ -99,7 +98,6 @@ model ProviderProfile {
 
   @@index([city, locality])
   @@index([status])
-  @@index([slug])
 }
 
 model ProviderVerification {
@@ -113,8 +111,11 @@ model ProviderVerification {
   documentNumber    String?
   documentUrl       String?
   remarks           String?
-  status            String    @default("VERIFIED") // PENDING, UNDER_REVIEW, VERIFIED, REJECTED
+  status            String    @default("PENDING") // PENDING, UNDER_REVIEW, VERIFIED, REJECTED
   createdAt         DateTime  @default(now())
+
+  @@index([providerId])
+  @@index([status])
 }
 
 model Location {
@@ -143,6 +144,7 @@ model ProviderServiceArea {
   estimatedDeliveryMin Int      @default(30)
   createdAt            DateTime @default(now())
 
+  @@unique([providerId, locality])
   @@index([providerId])
   @@index([locality])
 }
@@ -197,6 +199,7 @@ model MenuTemplate {
   itemsJson   String   // JSON array of dish names
   createdAt   DateTime @default(now())
 
+  @@unique([providerId, dayOfWeek, mealType])
   @@index([providerId])
 }
 
@@ -288,9 +291,9 @@ model Order {
   id                  String   @id @default(uuid())
   orderNumber         String   @unique
   customerId          String
-  customer            CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customer            CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
   providerId          String
-  provider            ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  provider            ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Restrict)
   customerName        String?
   contactPhone        String?
   deliveryDate        String
@@ -309,8 +312,9 @@ model Order {
 
   items OrderItem[]
 
-  @@index([customerId])
-  @@index([providerId])
+  @@index([customerId, createdAt])
+  @@index([providerId, deliveryDate])
+  @@index([deliveryDate, mealType])
   @@index([status])
 }
 
@@ -322,22 +326,24 @@ model OrderItem {
   quantity       Int     @default(1)
   unitPriceMinor Int
   category       String? // MAIN, CURRY, BREAD, RICE, DESSERT, SALAD
+
+  @@index([orderId])
 }
 
 model MealSubscription {
   id                 String   @id @default(uuid())
   subscriptionNumber String   @unique
   customerId         String
-  customer           CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customer           CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
   providerId         String
-  provider           ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  provider           ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Restrict)
   mealPlanId         String
-  mealPlan           MealPlan @relation(fields: [mealPlanId], references: [id], onDelete: Cascade)
+  mealPlan           MealPlan @relation(fields: [mealPlanId], references: [id], onDelete: Restrict)
   startDate          String
   endDate            String
   totalMeals         Int
   remainingMeals     Int
-  status             String   @default("ACTIVE") // PENDING, ACTIVE, PAUSED, COMPLETED, CANCELLED
+  status             String   @default("PENDING") // PENDING, ACTIVE, PAUSED, COMPLETED, CANCELLED
   deliveryAddress    String?
   deliveryLocality   String?
   deliveryTimeWindow String?
@@ -351,6 +357,8 @@ model MealSubscription {
   @@index([customerId])
   @@index([providerId])
   @@index([status])
+  @@index([endDate])
+  @@index([status, pausedUntil])
 }
 
 model SupportTicket {
@@ -373,6 +381,7 @@ model SupportTicket {
 
   @@index([status])
   @@index([category])
+  @@index([userId])
 }
 
 model Review {
@@ -396,6 +405,7 @@ model Review {
 
   reports ReviewReport[]
 
+  @@unique([providerId, customerId])
   @@index([providerId, status])
   @@index([customerId])
 }
@@ -408,6 +418,10 @@ model ReviewReport {
   reason           String
   status           String   @default("PENDING") // PENDING, REVIEWED, DISMISSED
   createdAt        DateTime @default(now())
+
+  @@unique([reviewId, reportedByUserId])
+  @@index([reviewId])
+  @@index([status])
 }
 
 model Notification {
@@ -422,6 +436,7 @@ model Notification {
   createdAt DateTime @default(now())
 
   @@index([userId, isRead])
+  @@index([userId, createdAt])
 }
 
 model AuditLog {
@@ -437,6 +452,8 @@ model AuditLog {
 
   @@index([action])
   @@index([resourceType])
+  @@index([userId])
+  @@index([createdAt])
 }
 
 model PlatformSetting {

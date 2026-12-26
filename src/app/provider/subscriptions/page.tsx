@@ -17,8 +17,10 @@ import {
 } from "lucide-react";
 import { formatCurrency } from "@/lib/formatters";
 import { buildWhatsAppLink } from "@/lib/whatsapp";
+import { useUIFeedback } from "@/components/ui-feedback";
 
 export default function ProviderSubscriptionsPage() {
+  const { toast } = useUIFeedback();
   const [subscriptions, setSubscriptions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -64,7 +66,7 @@ export default function ProviderSubscriptionsPage() {
       fetchSubscriptions();
       setTimeout(() => setFeedback(null), 3000);
     } catch (err: any) {
-      alert(err.message);
+      toast.error(err.message || "Action failed");
     } finally {
       setActionLoading(null);
     }

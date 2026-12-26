@@ -25,10 +25,12 @@ import {
 } from "lucide-react";
 import { formatCurrency } from "@/lib/formatters";
 import { buildWhatsAppLink } from "@/lib/whatsapp";
+import { useUIFeedback } from "@/components/ui-feedback";
 
 function CustomerDashboardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { toast, confirm } = useUIFeedback();
 
   const [activeTab, setActiveTab] = useState<
     "ORDERS" | "SUBSCRIPTIONS" | "TRIALS" | "FAVOURITES" | "ENQUIRIES" | "PROFILE"
@@ -148,7 +150,14 @@ function CustomerDashboardContent() {
   };
 
   const handleCancelOrder = async (orderId: string) => {
-    if (!confirm("Are you sure you want to cancel this tiffin order?")) return;
+    const accepted = await confirm({
+      title: "Cancel tiffin order?",
+      message: "Are you sure you want to cancel this tiffin order? This cannot be undone.",
+      confirmLabel: "Cancel Order",
+      cancelLabel: "Keep Order",
+      tone: "danger",
+    });
+    if (!accepted) return;
     try {
       const res = await fetch("/api/orders", {
         method: "PATCH",
@@ -161,12 +170,16 @@ function CustomerDashboardContent() {
       });
 
       if (res.ok) {
+        toast.success("Order cancelled successfully");
         setFeedback("Order cancelled successfully");
         fetchCustomerData();
         setTimeout(() => setFeedback(null), 3000);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.error || "Failed to cancel order");
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
+      toast.error("Network error while cancelling order");
     }
   };
 
@@ -253,7 +266,7 @@ function CustomerDashboardContent() {
         setReviewComment("");
       }, 2000);
     } catch (err: any) {
-      alert(err.message);
+      toast.error(err.message || "Failed to submit review");
     } finally {
       setReviewSubmitting(false);
     }

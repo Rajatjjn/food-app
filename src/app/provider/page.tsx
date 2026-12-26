@@ -28,9 +28,11 @@ import {
 } from "lucide-react";
 import { formatCurrency } from "@/lib/formatters";
 import { evaluateMenuFreshness } from "@/lib/time";
+import { useUIFeedback } from "@/components/ui-feedback";
 
 export default function ProviderOverviewPage() {
   const router = useRouter();
+  const { toast } = useUIFeedback();
   const [provider, setProvider] = useState<any>(null);
   const [menus, setMenus] = useState<any[]>([]);
   const [trials, setTrials] = useState<any[]>([]);
@@ -193,6 +195,7 @@ export default function ProviderOverviewPage() {
 
       const data = await res.json();
       if (res.ok) {
+        toast.success("Kitchen location & service areas updated!");
         setActionMessage("Kitchen location & service areas updated successfully!");
         setIsEditingLocations(false);
         setIsCustomCity(false);
@@ -201,11 +204,11 @@ export default function ProviderOverviewPage() {
         await fetchLocations();
         setTimeout(() => setActionMessage(""), 4000);
       } else {
-        alert(data.error || "Failed to update locations");
+        toast.error(data.error || "Failed to update locations");
       }
     } catch (err) {
       console.error("Save locations error:", err);
-      alert("Network error updating locations");
+      toast.error("Network error updating locations");
     } finally {
       setSavingLocations(false);
     }
@@ -217,7 +220,7 @@ export default function ProviderOverviewPage() {
     const pincodeToAdd = newAreaPincode.trim() || locationForm.pincode || "411001";
 
     if (locationForm.serviceAreas.some((sa) => sa.locality.toLowerCase() === localityToAdd.toLowerCase())) {
-      alert("This area is already in your service list");
+      toast.warning("This area is already in your service list");
       return;
     }
 
@@ -244,7 +247,12 @@ export default function ProviderOverviewPage() {
     );
   }
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: process.env.NEXT_PUBLIC_APP_TIMEZONE || "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
   const todayLunch = menus.find((m) => m.date === today && m.mealType === "LUNCH");
   const todayDinner = menus.find((m) => m.date === today && m.mealType === "DINNER");
   const pendingTrials = trials.filter((t) => t.status === "PENDING");
@@ -292,6 +300,7 @@ export default function ProviderOverviewPage() {
             <Link
               href={`/tiffins/${provider.slug}`}
               target="_blank"
+              rel="noopener noreferrer"
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-semibold"
             >
               <span>View Public Page</span>

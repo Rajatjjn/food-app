@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { X, Calendar, MapPin, Sparkles, AlertCircle, CheckCircle2 } from "lucide-react";
 import { formatCurrency } from "@/lib/formatters";
+import { getBusinessDateString } from "@/lib/time";
 
 interface TrialModalProps {
   provider: {
@@ -21,10 +22,7 @@ interface TrialModalProps {
 export function TrialModal({ provider, isOpen, onClose, defaultMealPriceMinor = 12000 }: TrialModalProps) {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
-  const [requestedDate, setRequestedDate] = useState(() => {
-    const today = new Date();
-    return today.toISOString().split("T")[0];
-  });
+  const [requestedDate, setRequestedDate] = useState(() => getBusinessDateString(0));
   const [mealType, setMealType] = useState<"LUNCH" | "DINNER">("LUNCH");
   const [mealCount, setMealCount] = useState(1);
   const [deliveryLocality, setDeliveryLocality] = useState(provider.locality);
@@ -34,6 +32,14 @@ export function TrialModal({ provider, isOpen, onClose, defaultMealPriceMinor = 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [successResult, setSuccessResult] = useState<any>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setSuccessResult(null);
+      setError("");
+      setLoading(false);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -154,6 +160,7 @@ export function TrialModal({ provider, isOpen, onClose, defaultMealPriceMinor = 
                   <input
                     type="date"
                     required
+                    min={getBusinessDateString(0)}
                     value={requestedDate}
                     onChange={(e) => setRequestedDate(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-stone-300 focus:outline-none focus:border-brand-500"

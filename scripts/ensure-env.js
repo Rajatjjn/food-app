@@ -4,39 +4,18 @@ const path = require('path');
 const rootDir = path.resolve(__dirname, '..');
 const envPath = path.join(rootDir, '.env');
 
-// Ensure DATABASE_URL is available
-if (!process.env.DATABASE_URL) {
-  process.env.DATABASE_URL = 'file:./dev.db';
-}
-
-if (!process.env.JWT_SECRET) {
-  process.env.JWT_SECRET = 'tiffin-finder-secure-jwt-secret-key-min-32-chars-long';
-}
-
-if (!process.env.NEXT_PUBLIC_DEFAULT_CITY) {
-  process.env.NEXT_PUBLIC_DEFAULT_CITY = 'Surat';
-}
-
-if (!process.env.NEXT_PUBLIC_APP_TIMEZONE) {
-  process.env.NEXT_PUBLIC_APP_TIMEZONE = 'Asia/Kolkata';
-}
-
-// Write .env if not exists so Prisma CLI can read it during cloud builds
-if (!fs.existsSync(envPath)) {
-  const content = [
-    `DATABASE_URL="${process.env.DATABASE_URL}"`,
-    `JWT_SECRET="${process.env.JWT_SECRET}"`,
-    `NEXT_PUBLIC_APP_NAME="Tiffin Finder"`,
-    `NEXT_PUBLIC_DEFAULT_CITY="${process.env.NEXT_PUBLIC_DEFAULT_CITY}"`,
-    `NEXT_PUBLIC_APP_TIMEZONE="${process.env.NEXT_PUBLIC_APP_TIMEZONE}"`,
-  ].join('\n');
-
-  try {
-    fs.writeFileSync(envPath, content, 'utf8');
-    console.log('[ensure-env] Created temporary .env for build execution.');
-  } catch (err) {
-    console.warn('[ensure-env] Could not write .env file, continuing with process.env:', err.message);
+if (process.env.NODE_ENV === 'production') {
+  const missing = [];
+  if (!process.env.DATABASE_URL) missing.push('DATABASE_URL');
+  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+    missing.push('JWT_SECRET (min 32 characters)');
   }
+  if (missing.length > 0) {
+    console.error(`[ensure-env] Missing required production environment variables: ${missing.join(', ')}`);
+    process.exit(1);
+  }
+} else if (!fs.existsSync(envPath)) {
+  console.warn('[ensure-env] No .env file found. Copy .env.example to .env and configure PostgreSQL DATABASE_URL and JWT_SECRET.');
 } else {
   console.log('[ensure-env] Existing .env found.');
 }

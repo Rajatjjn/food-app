@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, requireAuth } from "@/lib/auth";
-import { enquirySchema } from "@/lib/validations";
+import { enquirySchema, enquiryUpdateSchema } from "@/lib/validations";
+import { generateRefNo, handleAuthError, normalizePhone, parsePagination } from "@/lib/api-utils";
 
 export async function GET(req: NextRequest) {
   try {
     const user = await requireAuth();
+    const { skip, limit } = parsePagination(new URL(req.url).searchParams, 50, 100);
 
     let enquiries;
     if (user.role === "PROVIDER") {
@@ -14,23 +16,27 @@ export async function GET(req: NextRequest) {
       }
       enquiries = await prisma.enquiry.findMany({
         where: { providerId: user.providerProfile.id },
+        skip,
+        take: limit,
         orderBy: { createdAt: "desc" },
       });
     } else if (user.role === "ADMIN") {
       enquiries = await prisma.enquiry.findMany({
+        skip,
+        take: limit,
         include: {
           provider: { select: { businessName: true } },
         },
         orderBy: { createdAt: "desc" },
       });
     } else {
+      if (!user.customerProfile?.id) {
+        return NextResponse.json({ enquiries: [] });
+      }
       enquiries = await prisma.enquiry.findMany({
-        where: {
-          OR: [
-            { customerId: user.customerProfile?.id },
-            { customerPhone: user.phone || "" },
-          ],
-        },
+        where: { customerId: user.customerProfile.id },
+        skip,
+        take: limit,
         include: {
           provider: {
             select: {
@@ -46,10 +52,10 @@ export async function GET(req: NextRequest) {
     }
 
     return NextResponse.json({ enquiries });
-  } catch (error: any) {
-    if (error.message === "UNAUTHORIZED") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
+    console.error("Fetch enquiries error:", error);
     return NextResponse.json({ error: "Failed to fetch enquiries" }, { status: 500 });
   }
 }
@@ -64,20 +70,21 @@ export async function POST(req: NextRequest) {
     }
 
     const data = parsed.data;
+    const normalizedPhone = normalizePhone(data.customerPhone);
     const session = await getSessionUser();
 
     const provider = await prisma.providerProfile.findUnique({
       where: { id: data.providerId },
+      select: { id: true, userId: true, status: true },
     });
 
-    if (!provider) {
-      return NextResponse.json({ error: "Provider not found" }, { status: 404 });
+    if (!provider || provider.status !== "APPROVED") {
+      return NextResponse.json({ error: "Provider not found or unavailable." }, { status: 404 });
     }
 
-    // Rate limiting: max 5 enquiries per phone per day
     const recent = await prisma.enquiry.count({
       where: {
-        customerPhone: data.customerPhone,
+        customerPhone: normalizedPhone,
         createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
       },
     });
@@ -86,32 +93,33 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Too many enquiries. Please try again later." }, { status: 429 });
     }
 
-    const refYear = new Date().getFullYear();
-    const randomSuffix = Math.floor(100 + Math.random() * 900);
-    const referenceNo = `ENQ-${refYear}-${randomSuffix}`;
+    const referenceNo = generateRefNo("ENQ");
 
-    const enquiry = await prisma.enquiry.create({
-      data: {
-        referenceNo,
-        providerId: data.providerId,
-        customerId: session?.customerProfile?.id || null,
-        customerName: data.customerName,
-        customerPhone: data.customerPhone,
-        customerEmail: data.customerEmail || null,
-        message: data.message,
-        status: "PENDING",
-      },
-    });
+    const enquiry = await prisma.$transaction(async (tx) => {
+      const created = await tx.enquiry.create({
+        data: {
+          referenceNo,
+          providerId: data.providerId,
+          customerId: session?.customerProfile?.id || null,
+          customerName: data.customerName,
+          customerPhone: normalizedPhone,
+          customerEmail: data.customerEmail || null,
+          message: data.message,
+          status: "PENDING",
+        },
+      });
 
-    // Notify provider
-    await prisma.notification.create({
-      data: {
-        userId: provider.userId,
-        title: "New Customer Enquiry",
-        message: `${data.customerName} sent an enquiry: "${data.message.slice(0, 50)}..."`,
-        link: "/provider/enquiries",
-        type: "ENQUIRY",
-      },
+      await tx.notification.create({
+        data: {
+          userId: provider.userId,
+          title: "New Customer Enquiry",
+          message: `${data.customerName} sent an enquiry: "${data.message.slice(0, 60)}"`,
+          link: "/provider/enquiries",
+          type: "ENQUIRY",
+        },
+      });
+
+      return created;
     });
 
     return NextResponse.json({
@@ -129,14 +137,17 @@ export async function PATCH(req: NextRequest) {
   try {
     const user = await requireAuth(["PROVIDER", "ADMIN"]);
     const body = await req.json();
-    const { enquiryId, providerResponse, status = "RESPONDED" } = body;
+    const parsed = enquiryUpdateSchema.safeParse(body);
 
-    if (!enquiryId || !providerResponse) {
-      return NextResponse.json({ error: "enquiryId and providerResponse are required" }, { status: 400 });
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
     }
+
+    const { enquiryId, providerResponse, status } = parsed.data;
 
     const enquiry = await prisma.enquiry.findUnique({
       where: { id: enquiryId },
+      include: { customer: { select: { userId: true } } },
     });
 
     if (!enquiry) {
@@ -147,17 +158,36 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const updated = await prisma.enquiry.update({
-      where: { id: enquiryId },
-      data: {
-        status,
-        providerResponse,
-        respondedAt: new Date(),
-      },
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.enquiry.update({
+        where: { id: enquiryId },
+        data: {
+          status,
+          providerResponse,
+          respondedAt: new Date(),
+        },
+      });
+
+      if (enquiry.customer?.userId) {
+        await tx.notification.create({
+          data: {
+            userId: enquiry.customer.userId,
+            title: `Enquiry ${enquiry.referenceNo} Answered`,
+            message: `Provider replied: "${providerResponse.slice(0, 80)}"`,
+            link: "/customer?tab=ENQUIRIES",
+            type: "ENQUIRY",
+          },
+        });
+      }
+
+      return row;
     });
 
     return NextResponse.json({ success: true, enquiry: updated });
-  } catch (error: any) {
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
+    console.error("Reply enquiry error:", error);
     return NextResponse.json({ error: "Failed to reply to enquiry" }, { status: 500 });
   }
 }

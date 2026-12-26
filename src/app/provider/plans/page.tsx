@@ -4,8 +4,10 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { ArrowLeft, Plus, Calendar, Sparkles, CheckCircle2, AlertCircle } from "lucide-react";
 import { formatCurrency } from "@/lib/formatters";
+import { useUIFeedback } from "@/components/ui-feedback";
 
 export default function ProviderMealPlansPage() {
+  const { toast } = useUIFeedback();
   const [plans, setPlans] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
@@ -67,11 +69,12 @@ export default function ProviderMealPlansPage() {
         throw new Error(data.error || "Failed to create meal plan");
       }
 
+      toast.success("Plan created successfully!");
       setFeedback("Plan created successfully!");
       setShowAddForm(false);
       fetchPlans();
     } catch (err: any) {
-      alert(err.message);
+      toast.error(err.message || "Failed to create meal plan");
     } finally {
       setSubmitting(false);
     }

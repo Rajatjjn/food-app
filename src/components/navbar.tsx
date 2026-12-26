@@ -8,19 +8,18 @@ import {
   MapPin,
   Search,
   User as UserIcon,
-  Bell,
   Menu as MenuIcon,
   X,
   LogOut,
   Shield,
   ChefHat,
   Heart,
-  ChevronDown,
   ShoppingBag,
   HelpCircle,
-  Package,
 } from "lucide-react";
 import { useCity } from "@/lib/city-context";
+import { CitySelector } from "@/components/city-selector";
+import { NotificationDropdown } from "@/components/notification-dropdown";
 
 export function Navbar() {
   const router = useRouter();
@@ -58,6 +57,7 @@ export function Navbar() {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
       setUser(null);
+      setUnreadCount(0);
       router.push("/");
       router.refresh();
     } catch (e) {
@@ -66,18 +66,14 @@ export function Navbar() {
   };
 
   const handleCityChange = (newCity: string) => {
+    if (!newCity || newCity.toLowerCase() === "all") return;
     setSelectedCity(newCity);
+
     if (pathname.startsWith("/tiffins")) {
-      router.push(`/tiffins?city=${encodeURIComponent(newCity)}`);
-    } else if (pathname === "/") {
-      try {
-        const url = new URL(window.location.href);
-        url.searchParams.set("city", newCity);
-        window.history.replaceState({}, "", url.toString());
-      } catch {
-        // Fallback
-      }
-      router.push(`/?city=${encodeURIComponent(newCity)}`);
+      const params = new URLSearchParams(window.location.search);
+      params.set("city", newCity);
+      params.delete("locality");
+      router.replace(`/tiffins?${params.toString()}`, { scroll: false });
     }
   };
 
@@ -88,9 +84,12 @@ export function Navbar() {
     return "/customer";
   };
 
-  const isProvider = user?.role === "PROVIDER" || pathname.startsWith("/provider");
-  const isAdmin = user?.role === "ADMIN" || pathname.startsWith("/admin");
-  const showCitySelector = !isProvider && !isAdmin;
+  const isProviderRoute = pathname.startsWith("/provider") && !pathname.startsWith("/provider/onboarding");
+  const isAdminRoute = pathname.startsWith("/admin");
+  const isPublicBrowseRoute = pathname === "/" || pathname.startsWith("/tiffins");
+  const isProvider = isProviderRoute || (user?.role === "PROVIDER" && !isPublicBrowseRoute);
+  const isAdmin = isAdminRoute || (user?.role === "ADMIN" && !isPublicBrowseRoute);
+  const showCitySelector = !isProviderRoute && !isAdminRoute;
 
   const homeLogoLink = user?.role === "ADMIN" ? "/admin" : user?.role === "PROVIDER" ? "/provider" : "/";
 
@@ -114,23 +113,15 @@ export function Navbar() {
               </div>
             </Link>
 
-            {/* Global City Selector Pill for Customers/Guests */}
+            {/* Single Global City Selector Pill (only place to choose city) */}
             {showCitySelector && (
-              <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-stone-100 hover:bg-stone-200/70 border border-stone-200 text-xs font-semibold text-stone-700 transition-colors">
-                <MapPin className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-                <span className="text-stone-400 font-normal">City:</span>
-                <select
-                  value={selectedCity}
-                  onChange={(e) => handleCityChange(e.target.value)}
-                  className="bg-transparent border-none outline-none cursor-pointer pr-1 text-stone-900 font-bold"
-                  aria-label="Select City"
-                >
-                  {availableCities.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+              <div className="hidden md:block">
+                <CitySelector
+                  selectedCity={selectedCity}
+                  availableCities={availableCities}
+                  onSelectCity={handleCityChange}
+                  align="left"
+                />
               </div>
             )}
 
@@ -309,19 +300,12 @@ export function Navbar() {
           <div className="hidden md:flex items-center gap-3">
             {user ? (
               <div className="flex items-center gap-3">
-                {/* Notification Bell */}
-                <Link
-                  href={getDashboardLink()}
-                  className="relative p-2 rounded-lg text-stone-500 hover:text-stone-800 hover:bg-stone-100 transition-colors"
-                  title="Notifications"
-                >
-                  <Bell className="w-5 h-5" />
-                  {unreadCount > 0 && (
-                    <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-brand-600 text-white text-[10px] font-bold flex items-center justify-center">
-                      {unreadCount}
-                    </span>
-                  )}
-                </Link>
+                {/* Notification Dropdown */}
+                <NotificationDropdown
+                  unreadCount={unreadCount}
+                  onUnreadCountChange={setUnreadCount}
+                  fallbackHref={getDashboardLink()}
+                />
 
                 {/* Dashboard Button */}
                 <Link
@@ -377,6 +361,15 @@ export function Navbar() {
 
           {/* Mobile Menu Button */}
           <div className="flex items-center md:hidden gap-2">
+            {showCitySelector && (
+              <CitySelector
+                selectedCity={selectedCity}
+                availableCities={availableCities}
+                onSelectCity={handleCityChange}
+                compact
+                align="right"
+              />
+            )}
             <button
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
               className="p-2 rounded-lg text-stone-600 hover:bg-stone-100"
@@ -392,25 +385,12 @@ export function Navbar() {
       {isMobileMenuOpen && (
         <div className="md:hidden border-t border-stone-200 bg-white px-4 pt-3 pb-6 space-y-3">
           {showCitySelector ? (
-            <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-              <span className="text-xs font-bold text-stone-500 uppercase">Selected City</span>
-              <div className="flex items-center gap-1 text-sm font-semibold text-stone-900 bg-stone-100 px-3 py-1 rounded-full">
-                <MapPin className="w-4 h-4 text-brand-600" />
-                <select
-                  value={selectedCity}
-                  onChange={(e) => {
-                    handleCityChange(e.target.value);
-                    setIsMobileMenuOpen(false);
-                  }}
-                  className="bg-transparent font-bold cursor-pointer"
-                >
-                  {availableCities.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className="flex items-center justify-between pb-2 border-b border-stone-100 text-xs">
+              <span className="font-semibold text-stone-500 uppercase tracking-wider">Active City</span>
+              <span className="flex items-center gap-1.5 font-bold text-stone-900 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full">
+                <MapPin className="w-3.5 h-3.5 text-brand-600" />
+                {selectedCity}
+              </span>
             </div>
           ) : isProvider ? (
             <div className="flex items-center justify-between pb-2 border-b border-stone-100 text-xs">

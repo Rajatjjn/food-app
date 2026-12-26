@@ -18,8 +18,10 @@ import {
 } from "lucide-react";
 import { formatCurrency } from "@/lib/formatters";
 import { buildWhatsAppLink } from "@/lib/whatsapp";
+import { useUIFeedback } from "@/components/ui-feedback";
 
 export default function ProviderOrdersPage() {
+  const { toast } = useUIFeedback();
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -66,7 +68,7 @@ export default function ProviderOrdersPage() {
       fetchOrders();
       setTimeout(() => setFeedback(null), 3000);
     } catch (err: any) {
-      alert(err.message);
+      toast.error(err.message || "Failed to update order");
     } finally {
       setActionLoading(null);
     }

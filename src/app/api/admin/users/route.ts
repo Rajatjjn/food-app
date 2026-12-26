@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
+import { adminUserUpdateSchema } from "@/lib/validations";
+import { handleAuthError, parsePagination } from "@/lib/api-utils";
 
 export async function GET(req: NextRequest) {
   try {
@@ -10,6 +12,7 @@ export async function GET(req: NextRequest) {
     const role = searchParams.get("role");
     const search = searchParams.get("search")?.trim();
     const city = searchParams.get("city")?.trim();
+    const { skip, limit } = parsePagination(searchParams, 100, 200);
 
     const andClauses: any[] = [];
 
@@ -40,6 +43,8 @@ export async function GET(req: NextRequest) {
 
     const users = await prisma.user.findMany({
       where,
+      skip,
+      take: limit,
       select: {
         id: true,
         name: true,
@@ -74,10 +79,9 @@ export async function GET(req: NextRequest) {
     });
 
     return NextResponse.json({ users });
-  } catch (error: any) {
-    if (error.message === "UNAUTHORIZED" || error.message === "FORBIDDEN") {
-      return NextResponse.json({ error: "Access denied" }, { status: 403 });
-    }
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
     console.error("Admin fetch users error:", error);
     return NextResponse.json({ error: "Failed to fetch users" }, { status: 500 });
   }
@@ -87,39 +91,61 @@ export async function PATCH(req: NextRequest) {
   try {
     const adminUser = await requireAuth(["ADMIN"]);
     const body = await req.json();
-    const { userId, isActive, reason } = body;
+    const parsed = adminUserUpdateSchema.safeParse(body);
 
-    if (!userId) {
-      return NextResponse.json({ error: "User ID is required" }, { status: 400 });
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
+    }
+
+    const { userId, isActive, reason } = parsed.data;
+
+    if (userId === adminUser.id && !isActive) {
+      return NextResponse.json(
+        { error: "You cannot suspend your own administrator account." },
+        { status: 400 }
+      );
     }
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
+      select: { id: true, email: true, name: true, role: true },
     });
 
     if (!user) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    const updated = await prisma.user.update({
-      where: { id: userId },
-      data: { isActive },
-    });
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.user.update({
+        where: { id: userId },
+        data: { isActive },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          role: true,
+          isActive: true,
+          updatedAt: true,
+        },
+      });
 
-    // Record Audit Log
-    await prisma.auditLog.create({
-      data: {
-        userId: adminUser.id,
-        action: isActive ? "ACTIVATE_USER" : "SUSPEND_USER",
-        resourceType: "USER",
-        resourceId: userId,
-        details: JSON.stringify({
-          userEmail: user.email,
-          userName: user.name,
-          role: user.role,
-          reason: reason || "Admin policy action",
-        }),
-      },
+      await tx.auditLog.create({
+        data: {
+          userId: adminUser.id,
+          action: isActive ? "ACTIVATE_USER" : "SUSPEND_USER",
+          resourceType: "USER",
+          resourceId: userId,
+          details: JSON.stringify({
+            userEmail: user.email,
+            userName: user.name,
+            role: user.role,
+            reason: reason || "Admin policy action",
+          }),
+        },
+      });
+
+      return row;
     });
 
     return NextResponse.json({
@@ -127,10 +153,9 @@ export async function PATCH(req: NextRequest) {
       user: updated,
       message: `User ${user.name} has been ${isActive ? "activated" : "suspended"}.`,
     });
-  } catch (error: any) {
-    if (error.message === "UNAUTHORIZED" || error.message === "FORBIDDEN") {
-      return NextResponse.json({ error: "Access denied" }, { status: 403 });
-    }
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
     console.error("Admin update user error:", error);
     return NextResponse.json({ error: "Failed to update user status" }, { status: 500 });
   }

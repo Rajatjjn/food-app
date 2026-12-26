@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSessionUser } from "@/lib/auth";
+import { requireAuth } from "@/lib/auth";
+import { locationCreateSchema } from "@/lib/validations";
+import { handleAuthError } from "@/lib/api-utils";
 import {
   INDIAN_STATES_AND_UTS,
   INDIA_LOCATIONS_DATABASE,
@@ -10,19 +12,18 @@ import {
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const filterState = searchParams.get("state");
-    const filterCity = searchParams.get("city");
+    const filterState = searchParams.get("state")?.trim();
+    const filterCity = searchParams.get("city")?.trim();
 
     const where: any = { isActive: true };
-    if (filterState) where.state = filterState;
-    if (filterCity) where.city = filterCity;
+    if (filterState) where.state = { equals: filterState, mode: "insensitive" };
+    if (filterCity) where.city = { equals: filterCity, mode: "insensitive" };
 
     const dbLocations = await prisma.location.findMany({
       where,
       orderBy: [{ city: "asc" }, { locality: "asc" }],
     });
 
-    // Group DB locations by city
     const cities: Record<
       string,
       Array<{ id: string; locality: string; pincode: string; state: string }>
@@ -40,8 +41,11 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Merge static known cities so they are always discoverable across India
+    // Merge static known cities matching active filters
     for (const item of INDIA_LOCATIONS_DATABASE) {
+      if (filterState && item.state.toLowerCase() !== filterState.toLowerCase()) continue;
+      if (filterCity && item.city.toLowerCase() !== filterCity.toLowerCase()) continue;
+
       if (!cities[item.city]) {
         cities[item.city] = item.localities.map((l, idx) => ({
           id: `static-${item.city}-${idx}`,
@@ -54,7 +58,6 @@ export async function GET(req: NextRequest) {
 
     const cityNames = Object.keys(cities).sort();
 
-    // Group cities by State
     const statesMap: Record<string, string[]> = {};
     for (const cityName of cityNames) {
       const state = cities[cityName]?.[0]?.state || getStateForCity(cityName);
@@ -79,38 +82,33 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await requireAuth(["ADMIN"]);
     const body = await req.json();
-    const { city, locality, pincode, state } = body;
+    const parsed = locationCreateSchema.safeParse(body);
 
-    if (!city || !locality || !pincode) {
-      return NextResponse.json(
-        { error: "City, locality, and pincode are required" },
-        { status: 400 }
-      );
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
     }
 
-    const trimmedCity = city.trim();
-    const trimmedLocality = locality.trim();
-    const trimmedPincode = pincode.trim();
-    const finalState = state?.trim() || getStateForCity(trimmedCity);
+    const { city, locality, pincode, state } = parsed.data;
+    const finalState = state || getStateForCity(city);
 
-    // Upsert to handle unique constraint on [city, locality]
     const location = await prisma.location.upsert({
       where: {
         city_locality: {
-          city: trimmedCity,
-          locality: trimmedLocality,
+          city,
+          locality,
         },
       },
       update: {
-        pincode: trimmedPincode,
+        pincode,
         state: finalState,
         isActive: true,
       },
       create: {
-        city: trimmedCity,
-        locality: trimmedLocality,
-        pincode: trimmedPincode,
+        city,
+        locality,
+        pincode,
         state: finalState,
         isActive: true,
       },
@@ -119,9 +117,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       location,
-      message: `Added ${trimmedLocality}, ${trimmedCity} (${finalState}) successfully!`,
+      message: `Added ${locality}, ${city} (${finalState}) successfully!`,
     });
-  } catch (error: any) {
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
     console.error("Create location error:", error);
     return NextResponse.json({ error: "Failed to add location" }, { status: 500 });
   }
@@ -129,13 +129,7 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const user = await getSessionUser();
-    if (!user || user.role !== "ADMIN") {
-      return NextResponse.json(
-        { error: "Unauthorized: Admin access required" },
-        { status: 403 }
-      );
-    }
+    await requireAuth(["ADMIN"]);
 
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
@@ -150,6 +144,8 @@ export async function DELETE(req: NextRequest) {
 
     return NextResponse.json({ success: true, message: "Location deleted successfully" });
   } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
     console.error("Delete location error:", error);
     return NextResponse.json({ error: "Failed to delete location" }, { status: 500 });
   }

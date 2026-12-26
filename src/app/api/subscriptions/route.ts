@@ -1,16 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSessionUser } from "@/lib/auth";
+import { requireAuth } from "@/lib/auth";
+import { subscriptionCreateSchema, subscriptionUpdateSchema } from "@/lib/validations";
+import { addDaysToDateString, getBusinessDateString } from "@/lib/time";
+import { generateRefNo, handleAuthError, parsePagination } from "@/lib/api-utils";
+
+const PROVIDER_SUB_TRANSITIONS: Record<string, string[]> = {
+  PENDING: ["ACTIVE", "CANCELLED"],
+  ACTIVE: ["PAUSED", "COMPLETED", "CANCELLED"],
+  PAUSED: ["ACTIVE", "CANCELLED"],
+  COMPLETED: [],
+  CANCELLED: [],
+};
 
 export async function GET(req: NextRequest) {
   try {
-    const user = await getSessionUser();
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
+    const user = await requireAuth();
     const { searchParams } = new URL(req.url);
     const status = searchParams.get("status");
+    const { skip, limit } = parsePagination(searchParams, 50, 100);
 
     const where: any = {};
     if (status && status !== "ALL") {
@@ -20,12 +28,14 @@ export async function GET(req: NextRequest) {
     if (user.role === "PROVIDER") {
       const provider = await prisma.providerProfile.findUnique({
         where: { userId: user.id },
+        select: { id: true },
       });
       if (!provider) return NextResponse.json({ subscriptions: [] });
       where.providerId = provider.id;
     } else if (user.role === "CUSTOMER") {
       const customer = await prisma.customerProfile.findUnique({
         where: { userId: user.id },
+        select: { id: true },
       });
       if (!customer) return NextResponse.json({ subscriptions: [] });
       where.customerId = customer.id;
@@ -33,6 +43,8 @@ export async function GET(req: NextRequest) {
 
     const subscriptions = await prisma.mealSubscription.findMany({
       where,
+      skip,
+      take: limit,
       include: {
         mealPlan: true,
         provider: {
@@ -64,6 +76,8 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ subscriptions });
   } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
     console.error("Fetch subscriptions error:", error);
     return NextResponse.json({ error: "Failed to fetch subscriptions" }, { status: 500 });
   }
@@ -71,142 +85,147 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await requireAuth(["CUSTOMER"]);
     const body = await req.json();
-    const {
-      providerId,
-      mealPlanId,
-      startDate,
-      customerName,
-      contactPhone,
-      deliveryAddress,
-      deliveryLocality,
-      deliveryTimeWindow,
-      dietaryPreference,
-      notes,
-    } = body;
 
-    if (!providerId || !mealPlanId || !startDate) {
+    const parsed = subscriptionCreateSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
+    }
+
+    const data = parsed.data;
+    const todayDate = getBusinessDateString(0);
+    if (data.startDate < todayDate) {
       return NextResponse.json(
-        { error: "Provider, meal plan, and start date are required" },
+        { error: "Subscription start date cannot be in the past." },
         { status: 400 }
       );
     }
 
-    const user = await getSessionUser();
-    let customerProfileId: string;
-
-    if (user?.customerProfile) {
-      customerProfileId = user.customerProfile.id;
-    } else if (user) {
-      let cust = await prisma.customerProfile.findUnique({ where: { userId: user.id } });
-      if (!cust) {
-        cust = await prisma.customerProfile.create({
-          data: { userId: user.id, preferredCity: "Pune" },
+    const subscription = await prisma.$transaction(async (tx) => {
+      let customerProfile = await tx.customerProfile.findUnique({
+        where: { userId: user.id },
+        select: { id: true },
+      });
+      if (!customerProfile) {
+        customerProfile = await tx.customerProfile.create({
+          data: {
+            userId: user.id,
+            preferredCity: process.env.NEXT_PUBLIC_DEFAULT_CITY || "Surat",
+            preferredLocality: data.deliveryLocality,
+          },
+          select: { id: true },
         });
       }
-      customerProfileId = cust.id;
-    } else {
-      let custUser = await prisma.user.findFirst({
-        where: { role: "CUSTOMER" },
-        include: { customerProfile: true },
+
+      const provider = await tx.providerProfile.findUnique({
+        where: { id: data.providerId },
+        select: { id: true, userId: true, businessName: true, status: true, isTemporarilyClosed: true },
       });
-      if (!custUser?.customerProfile) {
-        return NextResponse.json({ error: "Please sign in to subscribe" }, { status: 401 });
+      if (!provider || provider.status !== "APPROVED") {
+        throw new Error("PROVIDER_UNAVAILABLE");
       }
-      customerProfileId = custUser.customerProfile.id;
-    }
+      if (provider.isTemporarilyClosed) {
+        throw new Error("PROVIDER_CLOSED");
+      }
 
-    const plan = await prisma.mealPlan.findUnique({
-      where: { id: mealPlanId },
-    });
-    if (!plan) {
-      return NextResponse.json({ error: "Meal plan not found" }, { status: 404 });
-    }
+      const plan = await tx.mealPlan.findUnique({
+        where: { id: data.mealPlanId },
+      });
+      if (!plan || !plan.isActive || plan.providerId !== provider.id) {
+        throw new Error("PLAN_NOT_FOUND");
+      }
 
-    const provider = await prisma.providerProfile.findUnique({
-      where: { id: providerId },
-    });
-    if (!provider) {
-      return NextResponse.json({ error: "Provider not found" }, { status: 404 });
-    }
+      const serviceDays = Math.max(1, plan.serviceDaysPerWeek);
+      const durationDays = Math.ceil((plan.mealsCount / serviceDays) * 7);
+      const endDate = addDaysToDateString(data.startDate, durationDays);
+      const subscriptionNumber = generateRefNo("SUB");
 
-    // Calculate end date
-    const start = new Date(startDate);
-    const end = new Date(start);
-    end.setDate(start.getDate() + Math.ceil((plan.mealsCount / plan.serviceDaysPerWeek) * 7));
-    const endDate = end.toISOString().split("T")[0];
+      const created = await tx.mealSubscription.create({
+        data: {
+          subscriptionNumber,
+          customerId: customerProfile.id,
+          providerId: provider.id,
+          mealPlanId: plan.id,
+          startDate: data.startDate,
+          endDate,
+          totalMeals: plan.mealsCount,
+          remainingMeals: plan.mealsCount,
+          status: "PENDING",
+          deliveryAddress: data.deliveryAddress,
+          deliveryLocality: data.deliveryLocality,
+          deliveryTimeWindow: data.deliveryTimeWindow,
+          dietaryPreference: data.dietaryPreference,
+          notes: data.notes,
+        },
+        include: {
+          mealPlan: true,
+          provider: {
+            select: {
+              id: true,
+              businessName: true,
+              slug: true,
+              city: true,
+              locality: true,
+              contactPhone: true,
+              whatsappNumber: true,
+            },
+          },
+        },
+      });
 
-    const timestamp = Date.now().toString().slice(-4);
-    const randomSuffix = Math.floor(100 + Math.random() * 900);
-    const subscriptionNumber = `SUB-${new Date().getFullYear()}-${timestamp}${randomSuffix}`;
+      await tx.notification.create({
+        data: {
+          userId: provider.userId,
+          title: "New Meal Subscription Request!",
+          message: `${data.customerName} requested ${plan.name} (${plan.mealsCount} meals). Ref: ${subscriptionNumber}`,
+          link: "/provider/subscriptions",
+          type: "INFO",
+        },
+      });
 
-    const subscription = await prisma.mealSubscription.create({
-      data: {
-        subscriptionNumber,
-        customerId: customerProfileId,
-        providerId: provider.id,
-        mealPlanId: plan.id,
-        startDate,
-        endDate,
-        totalMeals: plan.mealsCount,
-        remainingMeals: plan.mealsCount,
-        status: "ACTIVE",
-        deliveryAddress,
-        deliveryLocality,
-        deliveryTimeWindow,
-        dietaryPreference,
-        notes,
-      },
-      include: {
-        mealPlan: true,
-        provider: true,
-      },
-    });
-
-    // Notify Provider
-    await prisma.notification.create({
-      data: {
-        userId: provider.userId,
-        title: "New Meal Subscription Activated!",
-        message: `${customerName || "Customer"} subscribed to ${plan.name} (${plan.mealsCount} meals). Ref: ${subscriptionNumber}`,
-        link: "/provider/subscriptions",
-        type: "INFO",
-      },
+      return created;
     });
 
     return NextResponse.json({
       success: true,
       subscription,
-      message: "Subscription started successfully!",
+      message: "Subscription request submitted! The kitchen will confirm shortly.",
     });
   } catch (error: any) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
+    if (error?.message === "PROVIDER_UNAVAILABLE") {
+      return NextResponse.json({ error: "This provider is not accepting subscriptions right now." }, { status: 400 });
+    }
+    if (error?.message === "PROVIDER_CLOSED") {
+      return NextResponse.json({ error: "This kitchen is temporarily closed." }, { status: 400 });
+    }
+    if (error?.message === "PLAN_NOT_FOUND") {
+      return NextResponse.json({ error: "Selected meal plan is unavailable for this kitchen." }, { status: 404 });
+    }
     console.error("Create subscription error:", error);
-    return NextResponse.json(
-      { error: error?.message || "Failed to create subscription" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to create subscription" }, { status: 500 });
   }
 }
 
 export async function PATCH(req: NextRequest) {
   try {
-    const user = await getSessionUser();
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
+    const user = await requireAuth();
     const body = await req.json();
-    const { subscriptionId, action, pausedUntil, pauseReason, status } = body;
+    const parsed = subscriptionUpdateSchema.safeParse(body);
 
-    if (!subscriptionId) {
-      return NextResponse.json({ error: "Subscription ID is required" }, { status: 400 });
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
     }
+
+    const { subscriptionId, action, pausedUntil, pauseReason, status } = parsed.data;
 
     const sub = await prisma.mealSubscription.findUnique({
       where: { id: subscriptionId },
       include: {
-        provider: true,
-        customer: { include: { user: true } },
+        provider: { select: { id: true, userId: true, businessName: true } },
+        customer: { include: { user: { select: { id: true } } } },
       },
     });
 
@@ -214,40 +233,75 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Subscription not found" }, { status: 404 });
     }
 
-    let updateData: any = {};
+    const isOwnerProvider = user.role === "PROVIDER" && sub.provider.userId === user.id;
+    const isOwnerCustomer = user.role === "CUSTOMER" && sub.customer.userId === user.id;
+    const isAdmin = user.role === "ADMIN";
 
+    if (!isOwnerProvider && !isOwnerCustomer && !isAdmin) {
+      return NextResponse.json({ error: "Forbidden: Not authorized" }, { status: 403 });
+    }
+
+    const updateData: any = {};
     if (action === "PAUSE") {
+      if (!["ACTIVE"].includes(sub.status)) {
+        return NextResponse.json({ error: "Only active subscriptions can be paused." }, { status: 400 });
+      }
       updateData.status = "PAUSED";
-      updateData.pausedUntil = pausedUntil || undefined;
-      updateData.pauseReason = pauseReason || "Customer requested pause";
+      updateData.pausedUntil = pausedUntil || null;
+      updateData.pauseReason = pauseReason || (isOwnerProvider ? "Paused by kitchen" : "Customer requested pause");
     } else if (action === "RESUME") {
+      if (sub.status !== "PAUSED") {
+        return NextResponse.json({ error: "Only paused subscriptions can be resumed." }, { status: 400 });
+      }
       updateData.status = "ACTIVE";
       updateData.pausedUntil = null;
       updateData.pauseReason = null;
     } else if (action === "CANCEL") {
+      if (["COMPLETED", "CANCELLED"].includes(sub.status)) {
+        return NextResponse.json({ error: `Subscription is already ${sub.status.toLowerCase()}.` }, { status: 400 });
+      }
       updateData.status = "CANCELLED";
     } else if (status) {
+      if (isOwnerCustomer) {
+        return NextResponse.json(
+          { error: "Customers can only use PAUSE, RESUME, or CANCEL actions." },
+          { status: 403 }
+        );
+      }
+      if (isOwnerProvider) {
+        const allowed = PROVIDER_SUB_TRANSITIONS[sub.status] || [];
+        if (!allowed.includes(status)) {
+          return NextResponse.json(
+            { error: `Cannot change subscription status from ${sub.status} to ${status}.` },
+            { status: 400 }
+          );
+        }
+      }
       updateData.status = status;
+    } else {
+      return NextResponse.json({ error: "Please provide an action or status update." }, { status: 400 });
     }
 
-    const updated = await prisma.mealSubscription.update({
-      where: { id: subscriptionId },
-      data: updateData,
-    });
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.mealSubscription.update({
+        where: { id: subscriptionId },
+        data: updateData,
+      });
 
-    // Notify other party
-    const targetUserId =
-      user.role === "PROVIDER" ? sub.customer.user.id : sub.provider.userId;
-    await prisma.notification.create({
-      data: {
-        userId: targetUserId,
-        title: `Subscription ${sub.subscriptionNumber}: ${updated.status}`,
-        message: `Subscription has been updated to ${updated.status}${
-          pausedUntil ? ` until ${pausedUntil}` : ""
-        }.`,
-        link: user.role === "PROVIDER" ? "/customer?tab=SUBSCRIPTIONS" : "/provider/subscriptions",
-        type: "INFO",
-      },
+      const targetUserId = isOwnerProvider ? sub.customer.user.id : sub.provider.userId;
+      await tx.notification.create({
+        data: {
+          userId: targetUserId,
+          title: `Subscription ${sub.subscriptionNumber}: ${row.status}`,
+          message: `Subscription has been updated to ${row.status}${
+            updateData.pausedUntil ? ` until ${updateData.pausedUntil}` : ""
+          }.`,
+          link: isOwnerProvider ? "/customer?tab=SUBSCRIPTIONS" : "/provider/subscriptions",
+          type: "INFO",
+        },
+      });
+
+      return row;
     });
 
     return NextResponse.json({
@@ -255,11 +309,10 @@ export async function PATCH(req: NextRequest) {
       subscription: updated,
       message: `Subscription is now ${updated.status}`,
     });
-  } catch (error: any) {
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
     console.error("Update subscription error:", error);
-    return NextResponse.json(
-      { error: error?.message || "Failed to update subscription" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to update subscription" }, { status: 500 });
   }
 }

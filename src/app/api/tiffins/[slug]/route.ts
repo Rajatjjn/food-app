@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getSessionUser } from "@/lib/auth";
 import { getBusinessDateString } from "@/lib/time";
 
 export async function GET(
@@ -9,10 +10,42 @@ export async function GET(
   try {
     const { slug } = params;
     const todayDate = getBusinessDateString(0);
+    const session = await getSessionUser();
 
     const provider = await prisma.providerProfile.findUnique({
       where: { slug },
-      include: {
+      select: {
+        id: true,
+        userId: true,
+        businessName: true,
+        slug: true,
+        businessType: true,
+        description: true,
+        contactPhone: true,
+        whatsappNumber: true,
+        profileImage: true,
+        coverImage: true,
+        city: true,
+        locality: true,
+        pincode: true,
+        deliveryRadiusKm: true,
+        deliveryMethod: true,
+        deliveryFeeMinor: true,
+        minOrderAmountMinor: true,
+        isVegetarianOnly: true,
+        dietaryCategories: true,
+        operatesLunch: true,
+        operatesDinner: true,
+        lunchCutoffTime: true,
+        dinnerCutoffTime: true,
+        lunchDeliveryWindow: true,
+        dinnerDeliveryWindow: true,
+        weeklyOperatingDays: true,
+        isTemporarilyClosed: true,
+        closureNotice: true,
+        status: true,
+        verifiedBadge: true,
+        createdAt: true,
         serviceAreas: true,
         mealPlans: {
           where: { isActive: true },
@@ -20,8 +53,8 @@ export async function GET(
         },
         menus: {
           where: {
-            // Fetch today, upcoming and recent menus
-            date: { gte: getBusinessDateString(-1) },
+            date: { gte: todayDate },
+            status: { in: ["PUBLISHED", "SOLD_OUT", "SCHEDULED"] },
           },
           include: {
             items: {
@@ -32,16 +65,13 @@ export async function GET(
         },
         reviews: {
           where: { status: "PUBLISHED" },
+          take: 50,
           include: {
             customer: {
               select: { name: true },
             },
           },
           orderBy: { createdAt: "desc" },
-        },
-        verifications: {
-          select: { verifiedAt: true, fssaiNumber: true },
-          take: 1,
         },
       },
     });
@@ -50,37 +80,42 @@ export async function GET(
       return NextResponse.json({ error: "Provider not found" }, { status: 404 });
     }
 
-    // Segregate menus: today's lunch, today's dinner, future scheduled menus
+    const isOwnerOrAdmin =
+      session?.role === "ADMIN" || session?.id === provider.userId;
+
+    if (provider.status !== "APPROVED" && !isOwnerOrAdmin) {
+      return NextResponse.json({ error: "Provider not found" }, { status: 404 });
+    }
+
     const todayLunch = provider.menus.find((m) => m.date === todayDate && m.mealType === "LUNCH");
     const todayDinner = provider.menus.find((m) => m.date === todayDate && m.mealType === "DINNER");
     const upcomingMenus = provider.menus.filter((m) => m.date > todayDate);
 
-    // Rating breakdown
-    const reviewCount = provider.reviews.length;
-    let avgOverall = 0;
-    let avgTaste = 0;
-    let avgQuantity = 0;
-    let avgPackaging = 0;
-    let avgPunctuality = 0;
+    const reviewAgg = await prisma.review.aggregate({
+      where: { providerId: provider.id, status: "PUBLISHED" },
+      _count: { id: true },
+      _avg: {
+        overallRating: true,
+        tasteRating: true,
+        quantityRating: true,
+        packagingRating: true,
+        punctualityRating: true,
+      },
+    });
 
-    if (reviewCount > 0) {
-      avgOverall = Number((provider.reviews.reduce((acc, r) => acc + r.overallRating, 0) / reviewCount).toFixed(1));
-      avgTaste = Number((provider.reviews.reduce((acc, r) => acc + r.tasteRating, 0) / reviewCount).toFixed(1));
-      avgQuantity = Number((provider.reviews.reduce((acc, r) => acc + r.quantityRating, 0) / reviewCount).toFixed(1));
-      avgPackaging = Number((provider.reviews.reduce((acc, r) => acc + r.packagingRating, 0) / reviewCount).toFixed(1));
-      avgPunctuality = Number((provider.reviews.reduce((acc, r) => acc + r.punctualityRating, 0) / reviewCount).toFixed(1));
-    }
+    const round1 = (val: number | null) => (val ? Number(val.toFixed(1)) : 0);
+    const { userId: _omitUserId, ...publicProvider } = provider;
 
     return NextResponse.json({
       provider: {
-        ...provider,
-        reviewCount,
+        ...publicProvider,
+        reviewCount: reviewAgg._count.id,
         ratings: {
-          overall: avgOverall,
-          taste: avgTaste,
-          quantity: avgQuantity,
-          packaging: avgPackaging,
-          punctuality: avgPunctuality,
+          overall: round1(reviewAgg._avg.overallRating),
+          taste: round1(reviewAgg._avg.tasteRating),
+          quantity: round1(reviewAgg._avg.quantityRating),
+          packaging: round1(reviewAgg._avg.packagingRating),
+          punctuality: round1(reviewAgg._avg.punctualityRating),
         },
         todayDate,
         todayLunch,

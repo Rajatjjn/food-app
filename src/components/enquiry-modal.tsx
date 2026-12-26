@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { X, MessageSquare, AlertCircle, CheckCircle2 } from "lucide-react";
 
 interface EnquiryModalProps {
@@ -20,6 +20,14 @@ export function EnquiryModal({ provider, isOpen, onClose }: EnquiryModalProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [successResult, setSuccessResult] = useState<any>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setSuccessResult(null);
+      setError("");
+      setLoading(false);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

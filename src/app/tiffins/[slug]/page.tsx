@@ -79,6 +79,18 @@ export default function ProviderDetailPage() {
     }
   };
 
+  useEffect(() => {
+    if (!provider || !currentUser || currentUser.role !== "CUSTOMER") return;
+    fetch("/api/favourites")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.favourites) {
+          setIsFavourited(data.favourites.some((f: any) => f.providerId === provider.id));
+        }
+      })
+      .catch(() => {});
+  }, [provider, currentUser]);
+
   const handleToggleFavourite = async () => {
     if (!provider) return;
     setFavouriteLoading(true);
@@ -92,8 +104,9 @@ export default function ProviderDetailPage() {
         router.push("/login");
         return;
       }
+      if (!res.ok) return;
       const data = await res.json();
-      setIsFavourited(data.isFavourited);
+      setIsFavourited(Boolean(data.isFavourited));
     } catch (err) {
       console.error(err);
     } finally {

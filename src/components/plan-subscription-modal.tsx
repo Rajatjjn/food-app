@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { X, Calendar, CheckCircle2, AlertCircle, Sparkles, MapPin, ShieldCheck } from "lucide-react";
 import { formatCurrency } from "@/lib/formatters";
+import { getBusinessDateString } from "@/lib/time";
 
 interface PlanSubscriptionModalProps {
   provider: {
@@ -42,17 +43,27 @@ export function PlanSubscriptionModal({
   const [deliveryLocality, setDeliveryLocality] = useState(
     currentUser?.customerProfile?.preferredLocality || provider.locality
   );
-  const [startDate, setStartDate] = useState(() => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return tomorrow.toISOString().split("T")[0];
-  });
+  const [startDate, setStartDate] = useState(() => getBusinessDateString(1));
   const [deliveryTimeWindow, setDeliveryTimeWindow] = useState("12:15 - 13:45");
   const [dietaryPreference, setDietaryPreference] = useState("REGULAR");
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [successSub, setSuccessSub] = useState<any>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setSuccessSub(null);
+      setError("");
+      setLoading(false);
+      return;
+    }
+    if (currentUser) {
+      setCustomerName(currentUser.name || "");
+      setContactPhone(currentUser.phone || "");
+      setDeliveryLocality(currentUser.customerProfile?.preferredLocality || provider.locality);
+    }
+  }, [isOpen, currentUser, provider.locality]);
 
   if (!isOpen || !plan) return null;
 
@@ -108,10 +119,10 @@ export function PlanSubscriptionModal({
               <CheckCircle2 className="w-10 h-10" />
             </div>
             <h2 className="text-2xl font-black text-stone-900 tracking-tight">
-              Subscription Started!
+              Subscription Request Sent!
             </h2>
             <p className="text-xs sm:text-sm text-stone-600">
-              You are now subscribed to <strong>{plan.name}</strong> from <strong>{provider.businessName}</strong>.
+              Your request for <strong>{plan.name}</strong> has been sent to <strong>{provider.businessName}</strong> and is pending kitchen confirmation.
             </p>
 
             <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 text-xs text-left space-y-1 font-mono">
@@ -200,6 +211,7 @@ export function PlanSubscriptionModal({
                 <input
                   type="date"
                   required
+                  min={getBusinessDateString(0)}
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                   className="w-full p-2.5 rounded-xl border border-stone-300 font-medium"

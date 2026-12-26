@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
-import { menuSchema } from "@/lib/validations";
+import { menuCopySchema, menuSchema, menuUpdateSchema } from "@/lib/validations";
 import { getBusinessDateString } from "@/lib/time";
+import { handleAuthError, parsePagination } from "@/lib/api-utils";
 
 export async function GET(req: NextRequest) {
   try {
@@ -10,12 +11,12 @@ export async function GET(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams;
     const providerId = searchParams.get("providerId") || (user.providerProfile ? user.providerProfile.id : null);
     const date = searchParams.get("date");
+    const { skip, limit } = parsePagination(searchParams, 50, 100);
 
     if (!providerId) {
       return NextResponse.json({ error: "Provider profile not found" }, { status: 404 });
     }
 
-    // Role check: provider can only access their own menus
     if (user.role === "PROVIDER" && user.providerProfile?.id !== providerId) {
       return NextResponse.json({ error: "Forbidden: Cannot access another provider's menus" }, { status: 403 });
     }
@@ -27,6 +28,8 @@ export async function GET(req: NextRequest) {
 
     const menus = await prisma.menu.findMany({
       where: whereClause,
+      skip,
+      take: limit,
       include: {
         items: {
           orderBy: { sortOrder: "asc" },
@@ -39,13 +42,9 @@ export async function GET(req: NextRequest) {
       menus,
       todayDate: getBusinessDateString(0),
     });
-  } catch (error: any) {
-    if (error.message === "UNAUTHORIZED") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-    if (error.message === "FORBIDDEN") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
     console.error("Fetch menus error:", error);
     return NextResponse.json({ error: "Failed to fetch menus" }, { status: 500 });
   }
@@ -59,12 +58,16 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
+    const todayDate = getBusinessDateString(0);
 
-    // Check if it's a "copy from date" action
     if (body.action === "COPY_FROM_DATE") {
-      const { sourceDate, targetDate, mealType } = body;
-      if (!sourceDate || !targetDate || !mealType) {
-        return NextResponse.json({ error: "sourceDate, targetDate, and mealType are required" }, { status: 400 });
+      const parsedCopy = menuCopySchema.safeParse(body);
+      if (!parsedCopy.success) {
+        return NextResponse.json({ error: parsedCopy.error.errors[0].message }, { status: 400 });
+      }
+      const { sourceDate, targetDate, mealType } = parsedCopy.data;
+      if (targetDate < todayDate) {
+        return NextResponse.json({ error: "Cannot copy a menu to a past date." }, { status: 400 });
       }
 
       const sourceMenu = await prisma.menu.findUnique({
@@ -82,7 +85,6 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Source menu not found" }, { status: 404 });
       }
 
-      // Upsert into target date
       const createdMenu = await prisma.menu.upsert({
         where: {
           providerId_date_mealType: {
@@ -147,7 +149,6 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Standard create or update menu
     const parsed = menuSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
@@ -168,9 +169,28 @@ export async function POST(req: NextRequest) {
       items,
     } = parsed.data;
 
-    // Default cutoff & delivery window if not provided
-    const defaultCutoff = mealType === "LUNCH" ? "10:30" : "18:30";
-    const defaultWindow = mealType === "LUNCH" ? "12:15 - 13:45" : "19:45 - 21:15";
+    if (date < todayDate) {
+      return NextResponse.json({ error: "Cannot create or update a menu for a past date." }, { status: 400 });
+    }
+
+    const provider = await prisma.providerProfile.findUnique({
+      where: { id: user.providerProfile.id },
+      select: {
+        lunchCutoffTime: true,
+        dinnerCutoffTime: true,
+        lunchDeliveryWindow: true,
+        dinnerDeliveryWindow: true,
+      },
+    });
+
+    const defaultCutoff =
+      mealType === "LUNCH"
+        ? provider?.lunchCutoffTime || "10:30"
+        : provider?.dinnerCutoffTime || "18:30";
+    const defaultWindow =
+      mealType === "LUNCH"
+        ? provider?.lunchDeliveryWindow || "12:15 - 13:45"
+        : provider?.dinnerDeliveryWindow || "19:45 - 21:15";
 
     const menu = await prisma.menu.upsert({
       where: {
@@ -234,13 +254,9 @@ export async function POST(req: NextRequest) {
       menu,
       message: `Menu for ${mealType} on ${date} published successfully!`,
     });
-  } catch (error: any) {
-    if (error.message === "UNAUTHORIZED") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-    if (error.message === "FORBIDDEN") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
     console.error("Create menu error:", error);
     return NextResponse.json({ error: "Failed to save menu" }, { status: 500 });
   }
@@ -254,13 +270,14 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { menuId, status, availableQuantity } = body;
+    const parsed = menuUpdateSchema.safeParse(body);
 
-    if (!menuId) {
-      return NextResponse.json({ error: "menuId is required" }, { status: 400 });
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
     }
 
-    // Check ownership
+    const { menuId, status, availableQuantity } = parsed.data;
+
     const existing = await prisma.menu.findUnique({
       where: { id: menuId },
     });
@@ -275,6 +292,9 @@ export async function PATCH(req: NextRequest) {
     }
     if (availableQuantity !== undefined) {
       updateData.availableQuantity = availableQuantity;
+      if (availableQuantity === 0 && !status) {
+        updateData.status = "SOLD_OUT";
+      }
     }
 
     const updated = await prisma.menu.update({
@@ -285,9 +305,11 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({
       success: true,
       menu: updated,
-      message: `Menu status updated to ${status || "saved"}`,
+      message: `Menu status updated to ${updated.status}`,
     });
-  } catch (error: any) {
+  } catch (error) {
+    const authRes = handleAuthError(error);
+    if (authRes) return authRes;
     console.error("Update menu error:", error);
     return NextResponse.json({ error: "Failed to update menu" }, { status: 500 });
   }

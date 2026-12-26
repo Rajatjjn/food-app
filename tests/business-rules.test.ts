@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { evaluateMenuFreshness, getBusinessDateString } from "../src/lib/time";
 import { formatCurrency, formatDietaryTags } from "../src/lib/formatters";
 import { buildWhatsAppLink } from "../src/lib/whatsapp";
@@ -48,11 +48,17 @@ describe("Menu Freshness & Availability Engine", () => {
   });
 
   it("should flag cutoff passed if cutoff time is earlier than current time on today's menu", () => {
-    // 01:00 is always earlier than any afternoon/evening current time
-    const freshness = evaluateMenuFreshness(today, "01:00", "PUBLISHED", 20);
-    expect(freshness.isToday).toBe(true);
-    expect(freshness.isOrderingOpen).toBe(false);
-    expect(freshness.statusLabel).toContain("Cutoff Passed");
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-21T14:00:00+05:30"));
+      const fixedToday = getBusinessDateString(0);
+      const freshness = evaluateMenuFreshness(fixedToday, "01:00", "PUBLISHED", 20);
+      expect(freshness.isToday).toBe(true);
+      expect(freshness.isOrderingOpen).toBe(false);
+      expect(freshness.statusLabel).toContain("Cutoff Passed");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("should keep ordering open for today's menu when cutoff time is late in the day (23:59)", () => {
